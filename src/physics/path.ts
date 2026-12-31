@@ -11,6 +11,7 @@ import { planLeg, returnRadiusM } from "./plan.ts";
 import { trackGroundSpeed } from "./wind.ts";
 import type {
   FlightConfig,
+  FlightPlan,
   LatLon,
   PathPhase,
   PathSample,
@@ -65,7 +66,7 @@ function layOut(
   const samples: PathSample[] = [];
   const push = (t: number, phase: PathPhase): void => {
     const { point, distanceM } = placeAt(t);
-    samples.push({ ...point, altM: altitudeAt(t), phase, distanceM });
+    samples.push({ ...point, altM: altitudeAt(t), phase, distanceM, timeS: t });
   };
   push(0, climbS > 0.5 ? "climb" : "cruise");
   let from = 0;
@@ -108,11 +109,13 @@ export function buildPointPath(
 }
 
 /**
- * The longest out-and-back flight, drawn downwind so the way home is upwind.
+ * The longest out-and-back flight, drawn into the wind first so the wind helps
+ * on the way home.
  *
- * That is the worst direction for a return trip. Its radius is the shortest of
- * all headings, so it must be the radius of this heading and not the largest
- * one on the map. Empty when the aircraft could not come home.
+ * The wind axis is the worst line for a return trip, either way round. Its
+ * radius is the shortest of all headings, so it must be the radius of this
+ * heading and not the largest one on the map. Empty when the aircraft could not
+ * come home.
  */
 export function buildRangePath(
   config: FlightConfig,
@@ -121,7 +124,7 @@ export function buildRangePath(
 ): PathSample[] {
   const { plan, enduranceS, blocked } = snapshot;
   if (blocked || enduranceS <= 0) return [];
-  const outDeg = config.wind.speedMps > 0.2 ? (config.wind.fromDeg + 180) % 360 : 90;
+  const outDeg = config.wind.speedMps > 0.2 ? config.wind.fromDeg : 90;
   const out = trackGroundSpeed(plan.speedMps, config.wind, outDeg).groundSpeedMps;
   const back = trackGroundSpeed(plan.speedMps, config.wind, (outDeg + 180) % 360).groundSpeedMps;
   const radiusM = returnRadiusM(enduranceS, out, back);
@@ -139,27 +142,50 @@ export function buildRangePath(
   );
 }
 
-export function sampleAlong(path: PathSample[], distanceM: number): PathSample {
+/** Point on the path where one of its running totals reaches a value. */
+function sampleWhere(path: PathSample[], key: "distanceM" | "timeS", value: number): PathSample {
   if (path.length === 0) {
-    return { lat: 0, lon: 0, altM: 0, phase: "cruise", distanceM: 0 };
+    return { lat: 0, lon: 0, altM: 0, phase: "cruise", distanceM: 0, timeS: 0 };
   }
-  if (distanceM <= path[0].distanceM) return path[0];
+  if (value <= path[0][key]) return path[0];
   for (let i = 1; i < path.length; i += 1) {
     const prev = path[i - 1];
     const next = path[i];
-    if (distanceM <= next.distanceM) {
-      const span = Math.max(next.distanceM - prev.distanceM, 1e-6);
-      const t = (distanceM - prev.distanceM) / span;
+    if (value <= next[key]) {
+      const t = (value - prev[key]) / Math.max(next[key] - prev[key], 1e-6);
+      const mix = (a: number, b: number) => a + (b - a) * t;
       // Take the short way round so a path over the date line stays put.
       const dLon = ((next.lon - prev.lon + 540) % 360) - 180;
       return {
-        lat: prev.lat + (next.lat - prev.lat) * t,
+        lat: mix(prev.lat, next.lat),
         lon: ((prev.lon + dLon * t + 540) % 360) - 180,
-        altM: prev.altM + (next.altM - prev.altM) * t,
+        altM: mix(prev.altM, next.altM),
         phase: next.phase,
-        distanceM,
+        distanceM: mix(prev.distanceM, next.distanceM),
+        timeS: mix(prev.timeS, next.timeS),
       };
     }
   }
   return path[path.length - 1];
+}
+
+export function sampleAlong(path: PathSample[], distanceM: number): PathSample {
+  return sampleWhere(path, "distanceM", distanceM);
+}
+
+export function sampleAtTime(path: PathSample[], timeS: number): PathSample {
+  return sampleWhere(path, "timeS", timeS);
+}
+
+/** Energy (Wh) or fuel (kg) spent by a moment in the flight. */
+export function usedByTime(path: PathSample[], plan: FlightPlan, timeS: number): number {
+  let used = 0;
+  let cruiseS = 0;
+  for (let i = 1; i < path.length && path[i - 1].timeS < timeS; i += 1) {
+    const seconds = Math.min(timeS, path[i].timeS) - path[i - 1].timeS;
+    if (path[i].phase === "climb") used += plan.climbPerS * seconds;
+    else if (path[i].phase === "descent") used += plan.descentPerS * seconds;
+    else cruiseS += seconds;
+  }
+  return used + plan.cruiseUse(cruiseS);
 }

@@ -203,6 +203,8 @@ export interface PointToPointResult {
   achievableM: number;
   limitingFactor: LimitFactor;
   limitingDetail: string;
+  /** A cruise height above launch that clears the ground and still arrives, when one is needed. */
+  clearingHeightM: number | null;
   headwindMps: number;
   crosswindMps: number;
   climbTimeS: number;
@@ -234,4 +236,6 @@ export interface PathSample {
   altM: number;
   phase: PathPhase;
   distanceM: number;
+  /** Seconds since take-off. */
+  timeS: number;
 }

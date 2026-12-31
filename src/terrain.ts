@@ -114,6 +114,8 @@ interface CachedTile {
   heights: Float32Array | null;
   promise: Promise<Float32Array>;
   failedAt: number;
+  /** An answer is waiting on this tile, so its arrival matters beyond the map. */
+  probed: boolean;
 }
 
 export interface Terrain {
@@ -144,16 +146,16 @@ export function createTerrain(onChange: () => void): Terrain {
       tiles.set(key, known);
       return known;
     }
-    const tile: CachedTile = { heights: null, failedAt: 0, promise: fetchTile(zoom, x, y) };
+    const tile: CachedTile = { heights: null, failedAt: 0, probed: false, promise: fetchTile(zoom, x, y) };
     tiles.set(key, tile);
     tile.promise.then(
       (heights) => {
         tile.heights = heights;
-        changed();
+        if (tile.probed) changed();
       },
       () => {
         tile.failedAt = Date.now();
-        changed();
+        if (tile.probed) changed();
       },
     );
     if (tiles.size > MAX_CACHED_TILES) tiles.delete(tiles.keys().next().value as string);
@@ -164,7 +166,9 @@ export function createTerrain(onChange: () => void): Terrain {
     load: (zoom, x, y) => entry(zoom, x, y).promise,
     probe: (zoom) => (point) => {
       const { x, y, px, py } = tileAt(point, zoom);
-      const { heights } = entry(zoom, x, y);
+      const tile = entry(zoom, x, y);
+      tile.probed = true;
+      const { heights } = tile;
       return heights ? readHeight(heights, px, py) : null;
     },
     failing: () =>

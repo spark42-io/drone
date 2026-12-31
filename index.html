@@ -8,128 +8,142 @@
   </head>
   <body>
     <div id="app">
-      <header class="topbar">
-        <div class="brand">
-          <span class="mark" aria-hidden="true"></span>
-          <div>
-            <strong>Wing Range</strong>
-            <span>How far can this drone fly?</span>
-          </div>
-        </div>
-        <div class="mode-switch" role="tablist" aria-label="What to check">
-          <button type="button" id="mode-range" class="active" role="tab" aria-selected="true">How far</button>
-          <button type="button" id="mode-point" role="tab" aria-selected="false">Can it get there</button>
-        </div>
-        <div class="top-actions">
-          <button type="button" id="fly-toggle" class="ghost">Fly the path</button>
-          <button type="button" id="basemap-toggle" class="ghost">Satellite</button>
-          <button type="button" id="theme-toggle" class="ghost">Light</button>
-        </div>
-      </header>
+      <div id="map" role="application" aria-label="3D flight map"></div>
 
-      <section class="answer" id="answer" aria-live="polite"></section>
+      <aside class="panel" aria-label="Plan">
+        <header class="brand">
+          <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 5 31 21l-3 1-9-3-3 4-3-4-9 3-3-1z" />
+          </svg>
+          <h1>Wing Range</h1>
+          <button type="button" class="icon" id="theme-toggle" aria-label="Switch to night colours">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
+          </button>
+          <button type="button" class="icon" id="about-toggle" aria-label="How this is worked out">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 10h2v8h-2zM11 6h2v2h-2z" /></svg>
+          </button>
+        </header>
 
-      <main class="workspace">
-        <section class="map-wrap">
-          <div id="map" role="application" aria-label="3D flight map"></div>
-          <div class="map-legend" id="legend"></div>
-          <p class="map-hint" id="map-hint">Click the globe to place the launch point.</p>
-          <aside class="profile" aria-label="Altitude along the flight">
-            <strong>Climb and sink</strong>
-            <svg id="profile-chart" viewBox="0 0 320 92" role="img"></svg>
-            <p id="profile-note">Heights on the globe are drawn taller than life so the climb is visible.</p>
-          </aside>
-        </section>
-        <aside class="panel">
-          <h2>Drone</h2>
-          <div class="choice-grid" id="drone-choices"></div>
+        <div class="segments" role="group" aria-label="What to check">
+          <button type="button" id="mode-range" aria-pressed="true">How far</button>
+          <button type="button" id="mode-point" aria-pressed="false">Can it get there</button>
+        </div>
 
-          <h2>Payload</h2>
+        <section class="answer" id="answer" aria-live="polite"></section>
+        <div id="warnings"></div>
+
+        <div class="controls">
+          <div class="aircraft" id="drone-choices" role="group" aria-label="Aircraft"></div>
+
           <label class="field">
-            <span>Extra weight <em id="payload-readout">0.35 kg</em></span>
-            <input id="payload" type="range" min="0" max="2.5" step="0.05" value="0.35" />
+            <span>Payload <output id="payload-readout"></output></span>
+            <input id="payload" type="range" min="0" max="2.5" step="0.05" />
           </label>
 
-          <h2>Wind at cruise height</h2>
-          <div class="row-actions" id="wind-choices">
-            <button type="button" class="chip" data-wind-speed="0">Calm</button>
-            <button type="button" class="chip active" data-wind-speed="4">Light</button>
-            <button type="button" class="chip" data-wind-speed="8">Breezy</button>
-            <button type="button" class="chip" data-wind-speed="12">Windy</button>
-          </div>
           <label class="field">
-            <span>Wind from <em id="wind-from-readout">west</em></span>
-            <input id="wind-from" type="range" min="0" max="359" step="1" value="280" />
+            <span>Cruise height above launch <output id="cruise-readout"></output></span>
+            <input id="cruise-main" type="range" min="20" max="1500" step="10" />
+            <small><i class="swatch" aria-hidden="true"></i>Ground higher than this</small>
           </label>
-          <button type="button" class="chip" id="live-wind">Use current wind</button>
-          <p class="note" id="wind-status">A steady wind is enough to see the range change.</p>
 
-          <div class="menu-stack">
-            <button type="button" class="menu-button" data-open="aircraft-dialog">Aircraft details</button>
-            <button type="button" class="menu-button" data-open="flight-dialog">Flight details</button>
-            <button type="button" class="menu-button" data-open="weather-dialog">Weather and height</button>
-            <button type="button" class="menu-button" id="about-toggle">About the model</button>
+          <div class="wind">
+            <div class="dial" id="wind-dial" role="slider" tabindex="0" aria-label="Wind from" aria-valuemin="0" aria-valuemax="359">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="47" class="ring" />
+                <g id="dial-ticks"></g>
+                <text x="50" y="21">N</text><text x="82" y="54">E</text><text x="50" y="87">S</text><text x="18" y="54">W</text>
+                <g id="dial-arrow"><path d="M50 74 41 56h6V26h6v30h6z" /></g>
+              </svg>
+            </div>
+            <div>
+              <p class="wind-now">Wind <output id="wind-readout"></output></p>
+              <div class="chips">
+                <button type="button" data-wind-speed="0">Calm</button>
+                <button type="button" data-wind-speed="4">Light</button>
+                <button type="button" data-wind-speed="8">Breezy</button>
+                <button type="button" data-wind-speed="12">Windy</button>
+              </div>
+              <button type="button" class="link" id="live-wind">Use the wind there now</button>
+              <p class="note" id="wind-status" aria-live="polite"></p>
+            </div>
           </div>
-          <div id="warnings"></div>
-        </aside>
-      </main>
 
-      <dialog id="aircraft-dialog">
-        <form method="dialog">
-          <header>
-            <h2>Aircraft details</h2>
-            <button type="submit" class="ghost">Done</button>
-          </header>
-          <div class="dialog-body" id="aircraft-fields"></div>
-        </form>
-      </dialog>
+          <button type="button" class="wide" id="settings-toggle" aria-expanded="false" aria-controls="settings">All settings</button>
+        </div>
+      </aside>
 
-      <dialog id="flight-dialog">
-        <form method="dialog">
-          <header>
-            <h2>Flight details</h2>
-            <button type="submit" class="ghost">Done</button>
-          </header>
-          <div class="dialog-body" id="flight-fields"></div>
-        </form>
-      </dialog>
+      <div class="layers segments" role="group" aria-label="Map">
+        <button type="button" data-layer="relief">Relief</button>
+        <button type="button" data-layer="satellite">Satellite</button>
+        <button type="button" data-layer="street">Streets</button>
+      </div>
 
-      <dialog id="weather-dialog">
-        <form method="dialog">
-          <header>
-            <h2>Weather and height</h2>
-            <button type="submit" class="ghost">Done</button>
-          </header>
-          <div class="dialog-body" id="weather-fields"></div>
-        </form>
-      </dialog>
+      <section class="flight" aria-label="Flight">
+        <div class="flight-bar">
+          <button type="button" class="play" id="play" aria-label="Pause the flight"></button>
+          <div class="segments" role="group" aria-label="View">
+            <button type="button" data-camera="overview">Overview</button>
+            <button type="button" data-camera="follow">Follow</button>
+          </div>
+          <label class="speed">
+            <span class="hidden">Playback speed</span>
+            <select id="playback">
+              <option value="1">Real time</option>
+              <option value="10">10× speed</option>
+              <option value="30" selected>30× speed</option>
+              <option value="100">100× speed</option>
+            </select>
+          </label>
+          <dl class="readings" id="readings"></dl>
+        </div>
+        <div class="profile" id="profile" role="slider" tabindex="0" aria-label="Position along the flight" aria-valuemin="0" aria-valuemax="100">
+          <svg id="profile-chart" aria-hidden="true"></svg>
+        </div>
+      </section>
+
+      <section class="settings" id="settings" aria-label="All settings" hidden>
+        <header>
+          <h2>All settings</h2>
+          <button type="button" class="icon" id="settings-close" aria-label="Close settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
+          </button>
+        </header>
+        <div class="settings-body">
+          <h3>Flight</h3>
+          <div id="flight-fields"></div>
+          <h3>Weather and height</h3>
+          <div id="weather-fields"></div>
+          <h3>Aircraft</h3>
+          <div id="aircraft-fields"></div>
+        </div>
+      </section>
 
       <dialog id="about-dialog">
         <form method="dialog">
-          <header>
-            <h2>About the model</h2>
-            <button type="submit" class="ghost">Close</button>
-          </header>
-          <div class="about-body">
-            <p>
-              Cruise power comes from parasite drag plus induced drag. Electric aircraft
-              divide that power by propeller and motor efficiency. Fuel aircraft burn fuel
-              from BSFC while the weight falls.
-            </p>
-            <ul>
-              <li><code>CL = 2W / (ρ V² S)</code></li>
-              <li><code>CD = CD0 + CL² / (π e AR)</code></li>
-              <li><code>P_aero = D V</code></li>
-              <li>Ground speed: <code>Vg = V_tail + sqrt(Va² − V_cross²)</code></li>
-            </ul>
-            <p>
-              The 3D path climbs at the profile climb rate, cruises, then sinks to the
-              arrival height. Globe heights are exaggerated. The chart shows real metres.
-              Reserve is held back before range is counted. This is a steady-wind planning
-              estimate. It checks the route against the ground but does not steer around hills
-              or simulate gusts.
-            </p>
-          </div>
+          <h2>How this is worked out</h2>
+          <p>
+            Cruise power comes from parasite drag plus induced drag. Electric aircraft divide that
+            power by propeller and motor efficiency. Fuel aircraft burn fuel from BSFC while the
+            weight falls.
+          </p>
+          <ul>
+            <li><code>CL = 2W / (ρ V² S)</code></li>
+            <li><code>CD = CD0 + CL² / (π e AR)</code></li>
+            <li><code>P_aero = D V</code></li>
+            <li><code>Vg = V_tail + √(Va² − V_cross²)</code></li>
+          </ul>
+          <p>
+            The aircraft climbs, cruises, then sinks to the arrival height. Your reserve is held back
+            before any range is counted. The route is checked against the ground, but it does not
+            steer around hills or simulate gusts.
+          </p>
+          <p>
+            The aircraft on the map flies the calculated path at its calculated ground speed. Ground
+            and flight heights are both drawn 3 times taller, and the aircraft is drawn much larger
+            than life. The strip at the bottom shows real metres.
+          </p>
+          <p>This is a planning estimate for steady wind, not clearance to fly.</p>
+          <button type="submit" class="wide">Close</button>
         </form>
       </dialog>
     </div>

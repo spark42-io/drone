@@ -10,7 +10,7 @@ import {
   grossMassKg,
 } from "./mission.ts";
 import { destinationPoint } from "./geo.ts";
-import { buildPointPath, buildRangePath, sampleAlong } from "./path.ts";
+import { buildPointPath, buildRangePath, sampleAlong, usedByTime } from "./path.ts";
 import { firstGroundAbove } from "./terrain.ts";
 import { groundSpeedMps, trackGroundSpeed, windAtHeight, windComponents } from "./wind.ts";
 import type { FlightConfig, LatLon } from "./types.ts";
@@ -220,7 +220,7 @@ describe("out-and-back path", () => {
       config.wind = { speedMps, fromDeg: 280 };
       const snap = evaluatePerformance(config);
       const path = buildRangePath(config, LAUNCH, snap);
-      const outDeg = speedMps > 0 ? 100 : 90;
+      const outDeg = speedMps > 0 ? 280 : 90;
       const out = trackGroundSpeed(19, config.wind, outDeg).groundSpeedMps ?? 0;
       const back = trackGroundSpeed(19, config.wind, outDeg + 180).groundSpeedMps ?? 0;
       const radius = path[path.length - 1].distanceM / 2;
@@ -332,6 +332,7 @@ describe("terrain", () => {
     const { limitingDetail } = evaluatePointToPoint(config, LAUNCH, dest, snap, ridge);
     const suggested = Number(/Cruising (\d+) m above launch/.exec(limitingDetail)?.[1]);
     assert.equal(suggested, 470);
+    assert.equal(evaluatePointToPoint(config, LAUNCH, dest, snap, ridge).clearingHeightM, 470);
     const higher = { ...config, cruiseAltM: suggested };
     const result = evaluatePointToPoint(higher, LAUNCH, dest, evaluatePerformance(higher), ridge);
     assert.equal(result.feasible, true);
@@ -352,6 +353,22 @@ describe("terrain", () => {
 });
 
 describe("path shape", () => {
+  for (const id of ["x8-electric", "x8-fuel"]) {
+    it(`spends along the path exactly what the answer says (${id})`, () => {
+      const config = baseConfig(id);
+      const snap = evaluatePerformance(config);
+      const dest = destinationPoint(LAUNCH, 60, 30000);
+      const result = evaluatePointToPoint(config, LAUNCH, dest, snap);
+      const path = buildPointPath(config, LAUNCH, dest, snap);
+      const used = usedByTime(path, snap.plan, path[path.length - 1].timeS);
+      assert.ok(Math.abs(used - (result.energyUsedWh || result.fuelUsedKg)) < 1e-6 * used);
+      assert.ok(Math.abs(path[path.length - 1].timeS - result.flightTimeS) < 1e-6);
+      const home = buildRangePath(config, LAUNCH, snap);
+      const all = usedByTime(home, snap.plan, home[home.length - 1].timeS);
+      assert.ok(Math.abs(all / snap.plan.available - 1) < 1e-6);
+    });
+  }
+
   it("turns down early on a hop too short to reach cruise height", () => {
     const config = baseConfig();
     config.cruiseAltM = 2000;

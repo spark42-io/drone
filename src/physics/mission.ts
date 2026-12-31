@@ -238,7 +238,11 @@ export function evaluatePointToPoint(
     clearM === null
       ? " Cruising higher does not solve it on this route."
       : ` Cruising ${(clearM - config.launchAltM).toFixed(0)} m above launch would clear it by ${CLEARANCE_M} m. Check the local height limit.`;
-  return { ...result, limitingDetail: result.limitingDetail + advice };
+  return {
+    ...result,
+    limitingDetail: result.limitingDetail + advice,
+    clearingHeightM: clearM === null ? null : clearM - config.launchAltM,
+  };
 }
 
 function evaluateRoute(
@@ -276,6 +280,7 @@ function evaluateRoute(
     achievableM: 0,
     limitingFactor: "none",
     limitingDetail: "",
+    clearingHeightM: null,
     headwindMps: track.components.headwindMps,
     crosswindMps: track.components.crosswindMps,
     climbTimeS: 0,

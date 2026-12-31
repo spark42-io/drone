@@ -4,7 +4,7 @@ Single-page planner for fixed-wing drone range and reachability. The map shows a
 
 The client is Vite and TypeScript, the same front-end toolchain as the ORBITAL web package. The globe is Cesium, as in that client. Calculations run in the browser. Physics lives in `src/physics` and does not import UI or map code.
 
-The first screen is intentionally small: pick a drone, set payload and wind, and read how far it can fly. Aircraft numbers, cruise settings, and atmosphere overrides sit in the Aircraft details, Flight details, and Weather and height menus.
+The screen is one 3D map with the plan on the left and the flight along the bottom. Pick an aircraft, set payload, cruise height and wind, and read how far it can fly. The selected aircraft flies the calculated path on the map. Everything else sits under **All settings**.
 
 ## Run
 
@@ -22,11 +22,15 @@ npm run build
 
 ## Using it
 
-1. **How far.** Click the globe to place a launch point. The colored shape is one-way ground range after the reserve. A sample path climbs, flies out and back, and sinks again. **Fly the path** moves the drone along that profile.
-2. **Can it get there.** Click the globe to place a destination. The 3D line climbs to cruise height, cruises, and sinks to the destination. Green means the leg fits inside the reserve. Red means it falls short.
-3. Change payload or wind on the main panel. Open a details menu for battery, drag, speed, reserve, or air density. The answer updates immediately.
+1. **How far.** Click the map, or drag the Launch pin. The blue line is one-way reach after the reserve; the dashed line is the same in still air. The aircraft flies the longest out-and-back trip, into the wind first.
+2. **Can it get there.** Click the map, or drag the Destination pin. If hills block the route, the map marks where, and a button sets a cruise height that clears them when one exists.
+3. **Follow** puts the camera behind the aircraft. Drag to look around it, scroll to zoom. Drag along the height profile to move through the flight.
 
-The altitude chart shows real metres. Globe heights are drawn taller than life so a 100 m climb is visible. Street and satellite imagery are toggles. **Use current wind** asks Open-Meteo for the wind at cruise height, up to 180 m. Where only the 10 m wind is forecast, it is scaled up with the 1/7 power law. If that request fails, the wind buttons still work.
+Orange marks ground higher than cruise height. The profile strip shows real metres. On the map, ground and flight heights are both drawn 3 times taller, so clearances stay true to each other, and the aircraft is drawn far larger than life. Blue streaks drift with the wind. Motion is off when the system asks for reduced motion.
+
+The relief map is painted in the browser from the same ground heights the route check uses. Satellite and street maps are the other two choices.
+
+**Use the wind there now** asks Open-Meteo for the wind at cruise height, up to 180 m. Where only the 10 m wind is forecast, it is scaled up with the 1/7 power law. If that request fails, the wind buttons still work.
 
 ## Model
 
@@ -46,7 +50,7 @@ A steady wind is resolved into tailwind and crosswind on each heading:
 
 `Vg = V_tail + sqrt(Va² − V_cross²)`
 
-If the crosswind exceeds airspeed, that track cannot be held. One-way range is ground speed times flight time, climb and descent included. The out-and-back radius is `T / (1/Vg_out + 1/Vg_back)`; it is shortest along the wind, so that is the direction drawn. Automatic speed maximises that radius, or the one-way distance on the route when a destination is set.
+If the crosswind exceeds airspeed, that track cannot be held. One-way range is ground speed times flight time, climb and descent included. The out-and-back radius is `T / (1/Vg_out + 1/Vg_back)`; it is shortest along the wind, so that is the line drawn. Automatic speed maximises that radius, or the one-way distance on the route when a destination is set.
 
 The range shape, the out-and-back flight, and the point-to-point answer all come from one solver, `src/physics/plan.ts`.
 
@@ -70,10 +74,14 @@ X8 notes in the app cite the Skywalker technical sheet and the NTNU flight-test 
 
 Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are geometry (`wingspanM`, `wingAreaM2`), polar (`cd0`, `oswald`, `clMax`), masses, and either the electric set (`batteryWh`, `batteryWhPerKg`, efficiencies, `hotelPowerW`, `maxElectricPowerW`) or the fuel set (`fuelMassKg`, `bsfcGPerKwh`, `enginePowerW`). Put the source of each number in `sources`. The profile dropdown reads that array directly.
 
+## Aircraft models
+
+`tools/build-aircraft.ts` builds the three models in `public/models` from their span, chord and layout. Run `npm run models` after changing a shape. They are drawn for recognition, not engineering. The `.webp` pictures in the aircraft picker are rendered from the same models. A new profile needs a `.glb` and a `.webp` named after its id.
+
 ## Limits
 
 - Wind is steady and uniform. There is no vertical wind.
-- Ground heights are sampled about every 100 m on a route and more coarsely for the range shape. They do not include buildings, trees, or masts.
+- Ground heights are sampled about every 100 m on a route and more coarsely for the range shape. They do not include buildings, trees, or masts. Land below sea level is treated as sea level.
 - The path is the great-circle track, not a routed corridor.
 - Envelope wedges assume the aircraft can hold each heading at the selected cruise airspeed.
 - Map tiles come from OpenStreetMap and Esri, and ground heights from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles) (Mapzen, with USGS, NOAA and other sources). They need network access. The performance math does not, but without ground heights it cannot check for hills, and the app says so.
