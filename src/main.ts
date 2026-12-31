@@ -311,7 +311,7 @@ function renderAnswer(snapshot: PerformanceSnapshot, envelope: EnvelopeResult, p
         ? `<p>Cruising higher does not solve it on this route.</p>`
         : ""
       : `<p><button type="button" class="wide fix" id="fix" data-height="${fix}">Cruise at ${fix.toFixed(0)} m instead</button></p>
-         <p class="note">That clears the ground by 30 m. Check the local height limit.</p>`);
+         <p class="note">That is 30 m above the highest ground on the way. The climb and descent can pass closer. Check the local height limit.</p>`);
   setHtml(answerEl, html);
 }
 

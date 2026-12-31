@@ -56,7 +56,7 @@ The range shape, the out-and-back flight, and the point-to-point answer all come
 
 Climb uses the profile climb rate, or less if the spare shaft power at cruise height cannot sustain it, and adds the potential-power term `W × ROC / η_prop`. Descent uses 55% of cruise power and no gravity credit. Cruise below stall speed is refused.
 
-Cruise height is set above the launch point. Launch and destination heights come from the ground until you type your own. A route is refused when the ground rises above the path, with a cruise height that clears it by 30 m if one exists. In range mode the shape shows energy only, and a note says how many directions have ground above cruise height.
+Cruise height is set above the launch point. Launch and destination heights come from the ground until you type your own. A route is refused when the ground rises above the path, with a cruise height 30 m above the highest ground on the way if that works. The climb and descent only have to stay above the ground, so they can pass closer than 30 m. In range mode the shape shows energy only, and a note says how many directions have ground above cruise height.
 
 This is a steady planning model. It does not simulate gusts, turns, icing, or voltage sag.
 
