@@ -89,3 +89,9 @@ Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are 
 - The path is the great-circle track, not a routed corridor.
 - Envelope wedges assume the aircraft can hold each heading at the selected cruise airspeed.
 - Map tiles come from OpenStreetMap and Esri, and ground heights from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles) (Mapzen, with USGS, NOAA and other sources). They need network access. The performance math does not, but without ground heights it cannot check for hills, and the app says so.
+
+## Putting it on a website
+
+`npm run build` writes the whole app to `dist`. It uses relative addresses, so it works from any folder: copy everything in `dist`, including the hidden `.htaccess`, into a folder such as `public_html/dronerange`.
+
+`public/.htaccess` applies to that folder only. It allows the map, ground height, wind and place search services, lets "Use my location" ask the visitor, and asks search engines not to list the pages.

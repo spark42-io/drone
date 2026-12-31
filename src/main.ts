@@ -572,7 +572,7 @@ function renderChoices(): void {
   const choices = required("#drone-choices");
   choices.innerHTML = PROFILES.map(
     (profile) =>
-      `<button type="button" data-profile="${profile.id}" title="${profile.name}"><img src="/models/${profile.id}.webp" alt="" />${SHORT_NAMES[profile.id] ?? profile.name}</button>`,
+      `<button type="button" data-profile="${profile.id}" title="${profile.name}"><img src="${import.meta.env.BASE_URL}models/${profile.id}.webp" alt="" />${SHORT_NAMES[profile.id] ?? profile.name}</button>`,
   ).join("");
   choices.querySelectorAll<HTMLButtonElement>("[data-profile]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -582,7 +582,7 @@ function renderChoices(): void {
       // The payload is the user's, so it moves to the next aircraft with them.
       state.profile = { ...cloneProfile(profileById(id)), payloadKg };
       state.cruiseSpeedMps = state.profile.cruiseSpeedMps;
-      globe?.setAircraft(`/models/${id}.glb`);
+      globe?.setAircraft(`${import.meta.env.BASE_URL}models/${id}.glb`);
       renderSettings();
       schedule();
     });
@@ -1078,7 +1078,7 @@ const compare = createCompare({
     if (!found) return;
     const changed = found.setup.profileId !== state.profileId;
     Object.assign(state, takeSetup(found.setup));
-    if (changed) globe?.setAircraft(`/models/${state.profileId}.glb`);
+    if (changed) globe?.setAircraft(`${import.meta.env.BASE_URL}models/${state.profileId}.glb`);
     view.timeS = 0;
     restS = 0;
     setPlaying(true);
@@ -1300,7 +1300,7 @@ globe = createScene(required("#map"), terrain, {
     };
   },
 });
-globe.setAircraft(`/models/${state.profileId}.glb`);
+globe.setAircraft(`${import.meta.env.BASE_URL}models/${state.profileId}.glb`);
 applyTheme();
 if (innerWidth > 1280) showCompare(true);
 renderChoices();

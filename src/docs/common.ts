@@ -54,7 +54,7 @@ export function aircraftPicker(chosen: string, onPick: (id: string) => void): vo
   const box = need("#aircraft");
   box.innerHTML = PROFILES.map(
     ({ id }) =>
-      `<button type="button" data-id="${id}" aria-pressed="${id === chosen}"><img src="/models/${id}.webp" alt="" />${NAMES[id]}</button>`,
+      `<button type="button" data-id="${id}" aria-pressed="${id === chosen}"><img src="${import.meta.env.BASE_URL}models/${id}.webp" alt="" />${NAMES[id]}</button>`,
   ).join("");
   box.querySelectorAll("button").forEach((button) =>
     button.addEventListener("click", () => {
