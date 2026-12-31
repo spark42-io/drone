@@ -7,3 +7,4 @@ export * from "./profiles.ts";
 export * from "./mission.ts";
 export * from "./path.ts";
 export * from "./terrain.ts";
+export * from "./compare.ts";

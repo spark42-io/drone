@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { TILE_SIZE, decodeTerrarium, readHeight, removeSpikes, tileAt, zoomForSpan } from "./terrain.ts";
+import { parseCoordinates, readPlaces } from "./places.ts";
 import { readLevels } from "./weather.ts";
 
 describe("terrain tiles", () => {
@@ -51,5 +52,37 @@ describe("forecast wind", () => {
   });
   it("reports an empty forecast as an error", () => {
     assert.throws(() => readLevels({ time }, 0));
+  });
+});
+
+describe("typed places", () => {
+  it("reads coordinates the ways people write them", () => {
+    const close = (text: string, lat: number, lon: number) => {
+      const point = parseCoordinates(text);
+      assert.ok(point && Math.abs(point.lat - lat) < 1e-3 && Math.abs(point.lon - lon) < 1e-3, text);
+    };
+    close("32.7157, -117.1912", 32.7157, -117.1912);
+    close("32.7157 −117.1912", 32.7157, -117.1912);
+    close("32.7157N 117.1912W", 32.7157, -117.1912);
+    close("117.1912 W, 32.7157 N", 32.7157, -117.1912);
+    close("32°42'57\"N 117°11'28\"W", 32.7158, -117.1911);
+    close("-33.86; 151.2", -33.86, 151.2);
+  });
+  it("leaves names and impossible values alone", () => {
+    for (const text of ["San Diego", "Area 51", "Runway 9 27", "95, 10", "32.7", "10, 20, 30"]) {
+      assert.equal(parseCoordinates(text), null, text);
+    }
+  });
+  it("lists places and narrows them by what follows the comma", () => {
+    const results = [
+      { name: "Springfield", admin1: "Missouri", country: "United States", latitude: 37.2, longitude: -93.3 },
+      { name: "Springfield", admin1: "Illinois", country: "United States", latitude: 39.8, longitude: -89.6 },
+      { name: "Broken" },
+    ];
+    assert.equal(readPlaces({ results }, "Springfield").length, 2);
+    assert.deepEqual(readPlaces({ results }, "springfield, ill"), [
+      { lat: 39.8, lon: -89.6, name: "Springfield, Illinois, United States" },
+    ]);
+    assert.deepEqual(readPlaces({}, "zzz"), []);
   });
 });

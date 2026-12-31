@@ -19,9 +19,6 @@
           <button type="button" class="icon" id="theme-toggle" aria-label="Switch to night colours">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" /></svg>
           </button>
-          <button type="button" class="icon" id="about-toggle" aria-label="How this is worked out">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 10h2v8h-2zM11 6h2v2h-2z" /></svg>
-          </button>
         </header>
 
         <div class="segments" role="group" aria-label="What to check">
@@ -29,7 +26,31 @@
           <button type="button" id="mode-point" aria-pressed="false">Can it get there</button>
         </div>
 
+        <div class="route">
+          <div class="stop">
+            <span class="dot start" aria-hidden="true"></span>
+            <input id="start-input" role="combobox" aria-label="Start" aria-controls="start-list" aria-expanded="false" aria-autocomplete="list" placeholder="Start: place or coordinates" autocomplete="off" spellcheck="false" />
+            <button type="button" class="icon" data-pick="launch" aria-label="Pick the start on the map" title="Pick the start on the map">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z" /></svg>
+            </button>
+            <ul id="start-list" class="places" role="listbox" aria-label="Start suggestions" hidden></ul>
+          </div>
+          <div class="stop" id="finish-stop">
+            <span class="dot finish" aria-hidden="true"></span>
+            <input id="finish-input" role="combobox" aria-label="Finish" aria-controls="finish-list" aria-expanded="false" aria-autocomplete="list" placeholder="Finish: place or coordinates" autocomplete="off" spellcheck="false" />
+            <button type="button" class="icon" data-pick="dest" aria-label="Pick the finish on the map" title="Pick the finish on the map">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z" /></svg>
+            </button>
+            <button type="button" class="icon" id="swap" aria-label="Swap start and finish" title="Swap start and finish">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 3.5 8H7v9h2V8h3.5zM16 21l4.5-5H17V7h-2v9h-3.5z" /></svg>
+            </button>
+            <ul id="finish-list" class="places" role="listbox" aria-label="Finish suggestions" hidden></ul>
+          </div>
+          <p class="note" id="route-status" aria-live="polite"></p>
+        </div>
+
         <section class="answer" id="answer" aria-live="polite"></section>
+        <button type="button" class="wide main" id="compare-toggle" aria-expanded="false" aria-controls="compare">Compare weights and conditions</button>
         <div id="warnings"></div>
 
         <div class="controls">
@@ -41,7 +62,7 @@
           </label>
 
           <label class="field">
-            <span>Cruise height above launch <output id="cruise-readout"></output></span>
+            <span>Cruise height above start <output id="cruise-readout"></output></span>
             <input id="cruise-main" type="range" min="20" max="1500" step="10" />
             <small><i class="swatch" aria-hidden="true"></i>Ground higher than this</small>
           </label>
@@ -69,8 +90,26 @@
           </div>
 
           <button type="button" class="wide" id="settings-toggle" aria-expanded="false" aria-controls="settings">All settings</button>
+          <nav class="learn" aria-label="Explanations">
+            <a href="/how-it-works.html">How the simulation works</a>
+            <a href="/aircraft.html">About the aircraft</a>
+            <p class="note">A planning estimate for steady wind, not clearance to fly.</p>
+          </nav>
         </div>
       </aside>
+
+      <div class="picker" id="picker" role="status" hidden>
+        <span id="picker-text"></span>
+        <button type="button" class="link" id="picker-cancel">Cancel</button>
+      </div>
+      <div class="spot" id="spot" hidden>
+        <strong id="spot-verdict"></strong>
+        <span id="spot-detail"></span>
+        <div id="spot-actions">
+          <button type="button" id="spot-start">Start here</button>
+          <button type="button" id="spot-finish">Finish here</button>
+        </div>
+      </div>
 
       <div class="layers segments" role="group" aria-label="Map">
         <button type="button" data-layer="relief">Relief</button>
@@ -92,6 +131,9 @@
               <option value="10">10× speed</option>
               <option value="30" selected>30× speed</option>
               <option value="100">100× speed</option>
+              <option value="300">300× speed</option>
+              <option value="1000">1000× speed</option>
+              <option value="fit">Whole flight in 10 s</option>
             </select>
           </label>
           <dl class="readings" id="readings"></dl>
@@ -118,34 +160,41 @@
         </div>
       </section>
 
-      <dialog id="about-dialog">
-        <form method="dialog">
-          <h2>How this is worked out</h2>
-          <p>
-            Cruise power comes from parasite drag plus induced drag. Electric aircraft divide that
-            power by propeller and motor efficiency. Fuel aircraft burn fuel from BSFC while the
-            weight falls.
-          </p>
-          <ul>
-            <li><code>CL = 2W / (ρ V² S)</code></li>
-            <li><code>CD = CD0 + CL² / (π e AR)</code></li>
-            <li><code>P_aero = D V</code></li>
-            <li><code>Vg = V_tail + √(Va² − V_cross²)</code></li>
-          </ul>
-          <p>
-            The aircraft climbs, cruises, then sinks to the arrival height. Your reserve is held back
-            before any range is counted. The route is checked against the ground, but it does not
-            steer around hills or simulate gusts.
-          </p>
-          <p>
-            The aircraft on the map flies the calculated path at its calculated ground speed. Ground
-            and flight heights are both drawn 3 times taller, and the aircraft is drawn much larger
-            than life. The strip at the bottom shows real metres.
-          </p>
-          <p>This is a planning estimate for steady wind, not clearance to fly.</p>
-          <button type="submit" class="wide">Close</button>
-        </form>
-      </dialog>
+      <section class="settings compare" id="compare" aria-label="Compare range" hidden>
+        <header>
+          <h2>Compare range</h2>
+          <button type="button" class="icon" id="compare-close" aria-label="Close comparison">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" /></svg>
+          </button>
+        </header>
+        <div class="settings-body">
+          <div class="chips" id="compare-factors" role="group" aria-label="What to vary"></div>
+          <p class="note" id="compare-scope"></p>
+          <div class="legend"><span><i class="home"></i>There and back</span><span><i class="one-way"></i>One way</span></div>
+          <div class="plot" id="compare-plot" role="slider" tabindex="0">
+            <svg id="compare-chart" aria-hidden="true" height="196"></svg>
+            <div class="tip" id="compare-tip" hidden></div>
+          </div>
+          <details id="compare-table">
+            <summary>Show as numbers</summary>
+            <table>
+              <thead><tr><th id="compare-numbers-factor"></th><th>There and back</th><th>One way</th><th>In the air</th></tr></thead>
+              <tbody id="compare-numbers"></tbody>
+            </table>
+          </details>
+          <h3>Setups side by side</h3>
+          <table class="setups">
+            <thead><tr><th>Setup</th><th>There and back</th><th>One way</th><th id="compare-last"></th><th><span class="hidden">Actions</span></th></tr></thead>
+            <tbody id="compare-rows"></tbody>
+          </table>
+          <div class="save">
+            <button type="button" class="wide" id="save-setup">Save this setup</button>
+            <button type="button" class="wide" id="add-aircraft">Add the other aircraft</button>
+          </div>
+          <p class="note" id="save-status" aria-live="polite"></p>
+        </div>
+      </section>
+
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

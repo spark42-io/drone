@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How the simulation works · Wing Range</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="home" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5 31 21l-3 1-9-3-3 4-3-4-9 3-3-1z" /></svg>Wing Range</a>
+      <nav aria-label="Pages">
+        <a href="./">Planner</a>
+        <a href="./how-it-works.html" aria-current="page">How it works</a>
+        <a href="./aircraft.html">The aircraft</a>
+      </nav>
+    </header>
+    <main>
+      <h1>How the simulation works</h1>
+      <p class="lead">
+        A drone in level flight spends energy to push through the air. Work out how fast it spends it,
+        divide that into the energy on board, and you know how long it can fly. The wind then decides
+        how far that takes it.
+      </p>
+      <p>
+        That is the whole idea. The steps below do it one at a time, with the equation, what it means,
+        and the real numbers. Change anything here and every step is worked out again by the same code
+        that runs the planner.
+      </p>
+      <section class="inputs" aria-label="Numbers used on this page">
+        <div class="picks" id="aircraft" role="group" aria-label="Aircraft"></div>
+        <div class="sliders" id="sliders"></div>
+        <p id="origin"></p>
+      </section>
+      <div class="result" id="result" aria-live="polite"></div>
+      <div id="steps"></div>
+
+      <h2 id="checks">What is checked against the ground</h2>
+      <p>
+        On a route, the planner reads the ground height about every 100 m and compares it with the
+        height of the aircraft at that point. If the ground is higher, the answer is no and the map marks where.
+        It then tries one cruise height 30 m above the highest ground on the way, and works out
+        the whole flight again, because climbing higher costs energy.
+      </p>
+      <p>
+        The first and last 150 m are not checked, because the aircraft is meant to meet the ground there.
+        The range shapes on the map show energy only. They do not go around hills.
+      </p>
+
+      <h2 id="map">What you see on the map</h2>
+      <p>
+        The aircraft follows the calculated flight second by second: the same climb, ground speed,
+        turning point and descent as in the steps above. Playback only changes how fast the clock runs.
+        The nose points into the wind enough to hold the line, as a real aircraft must.
+      </p>
+      <p>
+        Two things are drawn larger than life. Ground and flight heights are both 3 times taller, so
+        their clearance stays true to each other, and the aircraft is drawn far bigger than it is.
+        The height strip under the map uses real metres.
+      </p>
+
+      <h2 id="limits">What is left out</h2>
+      <p>
+        This is a steady planning model. It has been checked against its own equations by automatic tests.
+        It has not been checked against logged flights, so treat its answers as estimates.
+      </p>
+      <div class="scroll"><table class="words">
+        <thead><tr><th>In real life</th><th>In the simulation</th><th>So the range shown is likely</th></tr></thead>
+        <tbody>
+          <tr><th>Gusts and turbulence cost energy</th><td>The air is smooth</td><td>Too long</td></tr>
+          <tr><th>Turning costs energy, and so does circling</th><td>Turns are instant and free</td><td>Too long</td></tr>
+          <tr><th>Batteries sag, age and lose capacity under load</th><td>One usable share, plus a reduction in the cold</td><td>Too long with an old battery</td></tr>
+          <tr><th>Rain, ice and dirt add drag</th><td>The aircraft is clean and dry</td><td>Too long</td></tr>
+          <tr><th>Propeller and motor efficiency change with speed and load</th><td>One fixed value for each</td><td>Off in either direction</td></tr>
+          <tr><th>Wind changes along the way and with height</th><td>One wind for the whole flight</td><td>Off in either direction</td></tr>
+          <tr><th>A descent can be a glide with the motor off</th><td>Descent uses 55% of cruise power</td><td>A little short on high flights</td></tr>
+          <tr><th>Buildings, trees, masts and airspace limits</th><td>Not known at all</td><td>Not checked. You must check these</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="sources">Where the outside information comes from</h2>
+      <div class="scroll"><table class="words">
+        <thead><tr><th>What</th><th>Source</th><th>How it is used</th></tr></thead>
+        <tbody>
+          <tr><th>Wind forecast</th><td><a href="https://open-meteo.com/en/docs">Open-Meteo</a></td><td>This hour's wind at 10, 80, 120 and 180 m, blended to your cruise height. Above 180 m it uses the 180 m wind.</td></tr>
+          <tr><th>Ground height</th><td><a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a></td><td>Route check, relief map and the heights of the start and finish. Land below sea level counts as sea level.</td></tr>
+          <tr><th>Place search</th><td><a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo geocoding</a></td><td>Finds towns and airports by name.</td></tr>
+          <tr><th>Air at height</th><td>International Standard Atmosphere</td><td>Temperature and pressure, unless you type your own.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="symbols">Symbols</h2>
+      <dl class="symbols" id="symbols-list"></dl>
+
+      <h2 id="code">Read the code</h2>
+      <p>
+        The physics is in <code>src/physics</code>, separate from the map and the buttons.
+        <code>atmosphere.ts</code> covers step 2, <code>aero.ts</code> steps 3 to 5, <code>plan.ts</code> steps 1 and 6 to 8,
+        <code>wind.ts</code> step 9, <code>mission.ts</code> step 10, and <code>terrain.ts</code> the ground check.
+      </p>
+      <p class="next"><a href="./aircraft.html">Next: the aircraft, and what each characteristic does to range</a></p>
+    </main>
+    <script type="module" src="/src/docs/how.ts"></script>
+  </body>
+</html>

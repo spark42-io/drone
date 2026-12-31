@@ -187,6 +187,20 @@ export type LimitFactor =
   | "mass"
   | "terrain";
 
+/** What can be done from launch at one spot on the map. */
+export interface ReachResult {
+  verdict: "return" | "one-way" | "too-far" | "hill" | "grounded";
+  distanceM: number;
+  /** Time to fly there and land. */
+  timeS: number;
+  /** Metres beyond the furthest it could land in that direction. */
+  shortfallM: number;
+  /** Where the ground gets in the way, when it does. */
+  hitAtM: number | null;
+  /** False while ground heights on the way are missing. */
+  complete: boolean;
+}
+
 export interface PointToPointResult {
   distanceM: number;
   bearingDeg: number;

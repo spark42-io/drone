@@ -39,7 +39,7 @@ import {
 } from "cesium";
 import "cesium/Build/Cesium/Widgets/widgets.css";
 import type { EnvelopeSample, LatLon, PathSample } from "./physics/index.ts";
-import { destinationPoint, sampleAlong } from "./physics/index.ts";
+import { bearingDeg, destinationPoint, haversineM, sampleAlong } from "./physics/index.ts";
 import { heightOverlay, reliefImagery, reliefTerrain, type Theme } from "./relief.ts";
 import type { Terrain } from "./terrain.ts";
 
@@ -54,7 +54,6 @@ export interface PlanModel {
   launch: LatLon;
   dest: LatLon | null;
   envelope: EnvelopeSample[];
-  stillAirRangeM: number;
   path: PathSample[];
   /** How far along the path the aircraft can really get. */
   flyableM: number;
@@ -63,7 +62,8 @@ export interface PlanModel {
   cruiseAltM: number;
   windFromDeg: number;
   windSpeedMps: number;
-  labels: { into: string; with: string };
+  /** Distances written on the edge of the range shapes. */
+  labels: Array<{ headingDeg: number; rangeM: number; text: string }>;
 }
 
 export interface AircraftPose {
@@ -81,6 +81,10 @@ export interface FlightScene {
   setAircraft: (url: string) => void;
   setPose: (pose: AircraftPose | null) => void;
   setCamera: (mode: CameraMode) => void;
+  /** Wait for a click that places this pin, or stop waiting. */
+  setPicking: (name: PinName | null) => void;
+  /** Draw a line from launch to the spot being checked. */
+  setSpot: (spot: LatLon | null, good: boolean) => void;
   setLayer: (layer: Layer, theme: Theme) => void;
   /** Look at the whole plan. Skips the camera move when `instant` is set. */
   frame: (instant?: boolean) => void;
@@ -138,7 +142,9 @@ export function createScene(
   terrain: Terrain,
   options: {
     calm: boolean;
-    onPick: (point: LatLon) => void;
+    onPick: (point: LatLon, at: { x: number; y: number }) => void;
+    /** The spot under a resting mouse, or null when it leaves or the view moves. */
+    onHover: (point: LatLon | null, at: { x: number; y: number }) => void;
     onDrag: (name: PinName, point: LatLon, done: boolean) => void;
     /** Screen space covered by panels, in pixels. */
     insets: () => { left: number; bottom: number };
@@ -268,23 +274,13 @@ export function createScene(
     pins.entities.suspendEvents();
     pins.entities.removeAll();
     if (next.mode === "range") {
-      const labelAt = (headingDeg: number, text: string) => {
-        const near = next.envelope.reduce((best, sample) =>
-          Math.abs(((sample.headingDeg - headingDeg + 540) % 360) - 180) <
-          Math.abs(((best.headingDeg - headingDeg + 540) % 360) - 180)
-            ? sample
-            : best,
-        );
-        if (!text || near.oneWayRangeM <= 1) return;
-        const at = destinationPoint(next.launch, near.headingDeg, near.oneWayRangeM);
-        marker(at, text, isNight() ? "#2b62b4" : "#1b4f9c");
-      };
-      labelAt(next.windFromDeg, next.labels.into);
-      labelAt(next.windFromDeg + 180, next.labels.with);
+      for (const { headingDeg, rangeM, text } of next.labels) {
+        if (rangeM > 1) marker(destinationPoint(next.launch, headingDeg, rangeM), text, isNight() ? "#2b62b4" : "#1b4f9c");
+      }
     }
     if (next.stopLabel) marker(sampleAlong(next.path, next.flyableM), next.stopLabel, STOP);
-    marker(next.launch, "Launch", INK, "launch");
-    if (next.dest) marker(next.dest, "Destination", "#b3125f", "dest");
+    marker(next.launch, "Start", INK, "launch");
+    if (next.dest) marker(next.dest, "Finish", "#b3125f", "dest");
     pins.entities.resumeEvents();
   }
 
@@ -296,30 +292,19 @@ export function createScene(
     const { entities } = source;
 
     if (next.mode === "range") {
-      const rim = next.envelope
-        .filter((sample) => sample.oneWayRangeM > 1)
-        .map((sample) => destinationPoint(next.launch, sample.headingDeg, sample.oneWayRangeM));
-      if (rim.length > 2) {
-        const outline = [...rim, rim[0]].map((point) => drawn(point, 0));
-        entities.add({
-          polygon: { hierarchy: outline, material: reach.withAlpha(night ? 0.1 : 0.12) },
-        });
-        entities.add({
-          polyline: { positions: outline, width: 4, material: reach, clampToGround: true },
-        });
-        const still = Array.from({ length: 73 }, (_, i) =>
-          drawn(destinationPoint(next.launch, i * 5, next.stillAirRangeM), 0),
-        );
-        if (next.windSpeedMps > 0.2) {
-          entities.add({
-            polyline: {
-              positions: still,
-              width: 1.5,
-              clampToGround: true,
-              material: new PolylineDashMaterialProperty({ color: reach.withAlpha(0.7), dashLength: 12 }),
-            },
-          });
-        }
+      // The edge of a trip home is the bold one. One way is a lighter line outside it.
+      const zones = [
+        { key: "oneWayRangeM", fill: 0.06, width: 2 },
+        { key: "returnRangeM", fill: 0.16, width: 4.5 },
+      ] as const;
+      for (const { key, fill, width } of zones) {
+        const rim = next.envelope
+          .filter((sample) => sample[key] > 1)
+          .map((sample) => drawn(destinationPoint(next.launch, sample.headingDeg, sample[key]), 0));
+        if (rim.length < 3) continue;
+        const outline = [...rim, rim[0]];
+        entities.add({ polygon: { hierarchy: outline, material: reach.withAlpha(fill) } });
+        entities.add({ polyline: { positions: outline, width, material: reach, clampToGround: true } });
       }
     }
 
@@ -522,13 +507,13 @@ export function createScene(
   function planCentre(model: PlanModel): { centre: LatLon; spanM: number } {
     if (model.mode === "point" && model.dest) {
       const path = model.path.length > 1 ? model.path : null;
-      const spanM = Math.max(path ? path[path.length - 1].distanceM : 5000, 3000);
+      const spanM = Math.max(haversineM(model.launch, model.dest), 3000);
       const mid = path
         ? sampleAlong(path, spanM / 2)
         : { lat: (model.launch.lat + model.dest.lat) / 2, lon: (model.launch.lon + model.dest.lon) / 2 };
       return { centre: mid, spanM: spanM * 0.62 };
     }
-    return { centre: model.launch, spanM: Math.max(model.stillAirRangeM, 5000) };
+    return { centre: model.launch, spanM: Math.max(...model.envelope.map((sample) => sample.oneWayRangeM * 0.88), 5000) };
   }
 
   /** Metres covered by one screen pixel at a distance from the camera. */
@@ -641,11 +626,40 @@ export function createScene(
     overlay.uniforms.contourAlpha = 0.34 * Math.max(0, Math.min(1, (16_000 - eyeM) / 9_000));
   });
 
-  // ---- Pointer: click to place, drag a pin to move it --------------------------
+  // ---- Pointer: click a spot, drag a pin to move it ------------------------------
+
+  const spotLine: Polyline = stalk.add({
+    show: false,
+    width: 2.5,
+    material: Material.fromType("PolylineDash", { color: REACH, dashLength: 12 }),
+  });
+
+  function setSpot(spot: LatLon | null, good: boolean): void {
+    spotLine.show = spot !== null && plan !== null;
+    if (!spot || !plan) return;
+    const from = plan.launch;
+    const altM = plan.cruiseAltM;
+    const lengthM = haversineM(from, spot);
+    const heading = bearingDeg(from, spot);
+    spotLine.positions = Array.from({ length: 17 }, (_, i) =>
+      drawn(destinationPoint(from, heading, (lengthM * i) / 16), i === 0 || i === 16 ? 0 : altM),
+    );
+    spotLine.material.uniforms.color = good
+      ? isNight() ? REACH_NIGHT : REACH
+      : Color.fromCssColorString(STOP);
+  }
+
+  let picking: PinName | null = null;
+  function setPicking(name: PinName | null): void {
+    picking = name;
+    scene.canvas.style.cursor = name ? "crosshair" : "";
+  }
+  scene.canvas.addEventListener("pointerleave", () => options.onHover(null, { x: 0, y: 0 }));
 
   const handler = new ScreenSpaceEventHandler(scene.canvas);
   let dragging: PinName | null = null;
   let grip = new Cartesian2();
+  let pressed = false;
   const held = (position: Cartesian2) => groundUnder(Cartesian2.add(position, grip, new Cartesian2()));
 
   function groundUnder(position: Cartesian2): LatLon | null {
@@ -661,7 +675,9 @@ export function createScene(
     return id === "launch" || id === "dest" ? id : null;
   }
   handler.setInputAction((event: { position: Cartesian2 }) => {
-    dragging = pinUnder(event.position);
+    dragging = picking ? null : pinUnder(event.position);
+    pressed = true;
+    options.onHover(null, event.position);
     const at = dragging === "launch" ? plan?.launch : plan?.dest;
     if (!dragging || !at) return;
     scene.screenSpaceCameraController.enableInputs = false;
@@ -672,9 +688,11 @@ export function createScene(
   }, ScreenSpaceEventType.LEFT_DOWN);
   handler.setInputAction((event: { endPosition: Cartesian2 }) => {
     if (!dragging) {
-      if (matchMedia("(hover: hover)").matches) {
-        scene.canvas.style.cursor = pinUnder(event.endPosition) ? "grab" : "";
-      }
+      if (pressed || !matchMedia("(hover: hover)").matches) return;
+      const pinned = picking ? null : pinUnder(event.endPosition);
+      scene.canvas.style.cursor = picking ? "crosshair" : pinned ? "grab" : "";
+      const spot = pinned || mode === "follow" ? null : groundUnder(event.endPosition);
+      options.onHover(spot, event.endPosition);
       return;
     }
     scene.canvas.style.cursor = "grabbing";
@@ -682,6 +700,7 @@ export function createScene(
     if (point) options.onDrag(dragging, point, false);
   }, ScreenSpaceEventType.MOUSE_MOVE);
   handler.setInputAction((event: { position: Cartesian2 }) => {
+    pressed = false;
     if (!dragging) return;
     const name = dragging;
     dragging = null;
@@ -690,10 +709,10 @@ export function createScene(
     if (point) options.onDrag(name, point, true);
   }, ScreenSpaceEventType.LEFT_UP);
   handler.setInputAction((event: { position: Cartesian2 }) => {
-    if (mode === "follow" || pinUnder(event.position)) return;
+    if (!picking && (mode === "follow" || pinUnder(event.position))) return;
     const point = groundUnder(event.position);
-    if (point) options.onPick(point);
+    if (point) options.onPick(point, event.position);
   }, ScreenSpaceEventType.LEFT_CLICK);
 
-  return { setPlan, setAircraft, setPose, setCamera, setLayer, frame };
+  return { setPlan, setAircraft, setPose, setCamera, setLayer, setPicking, setSpot, frame };
 }

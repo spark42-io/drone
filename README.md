@@ -22,15 +22,19 @@ npm run build
 
 ## Using it
 
-1. **How far.** Click the map, or drag the Launch pin. The blue line is one-way reach after the reserve; the dashed line is the same in still air. The aircraft flies the longest out-and-back trip, into the wind first.
-2. **Can it get there.** Click the map, or drag the Destination pin. If hills block the route, the map marks where, and a button sets a cruise height that clears them when one exists.
-3. **Follow** puts the camera behind the aircraft. Drag to look around it, scroll to zoom. Drag along the height profile to move through the flight.
+1. **Start and finish.** Type a place or coordinates, press the pin button and click the map, or drag a pin. **Use my location** is in the start box. Clicking the map also offers **Start here** and **Finish here**.
+2. **How far.** The bold blue shape is as far as it can go and come home. The lighter one is one way. Point at the map, or tap it, to check a single spot. The aircraft flies the longest out-and-back trip, into the wind first.
+3. **Can it get there.** If hills block the route, the map marks where, and a button sets a cruise height that clears them when one exists.
+4. **Compare weights and conditions.** Pick payload, wind, cruise height, temperature, airspeed, battery or fuel, or reserve, and see range against it. Drag on the chart to change the plan. **Save this setup** keeps it in a list, in this browser only, with every setup worked out from the same start. **Fly it** puts one on the map.
+5. **Follow** puts the camera behind the aircraft. Drag to look around it, scroll to zoom. Drag along the height profile to move through the flight. Playback runs from real time to 1000×, or fits the whole flight into 10 seconds.
+
+Two pages explain the calculation. `how-it-works.html` works through every step with the numbers from the plan on screen. `aircraft.html` covers each aircraft characteristic, what it does to range, and where its value came from. Both call the same code in `src/physics`, so they follow it when it changes.
 
 Orange marks ground higher than cruise height. The profile strip shows real metres. On the map, ground and flight heights are both drawn 3 times taller, so clearances stay true to each other, and the aircraft is drawn far larger than life. Blue streaks drift with the wind. Motion is off when the system asks for reduced motion.
 
 The relief map is painted in the browser from the same ground heights the route check uses. Satellite and street maps are the other two choices.
 
-**Use the wind there now** asks Open-Meteo for the wind at cruise height, up to 180 m. Where only the 10 m wind is forecast, it is scaled up with the 1/7 power law. If that request fails, the wind buttons still work.
+Place names are looked up with Open-Meteo's geocoding service. **Use the wind there now** asks Open-Meteo for the wind at cruise height, up to 180 m. Where only the 10 m wind is forecast, it is scaled up with the 1/7 power law. If that request fails, the wind buttons still work.
 
 ## Model
 
@@ -72,7 +76,7 @@ X8 notes in the app cite the Skywalker technical sheet and the NTNU flight-test 
 
 ## Add a profile
 
-Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are geometry (`wingspanM`, `wingAreaM2`), polar (`cd0`, `oswald`, `clMax`), masses, and either the electric set (`batteryWh`, `batteryWhPerKg`, efficiencies, `hotelPowerW`, `maxElectricPowerW`) or the fuel set (`fuelMassKg`, `bsfcGPerKwh`, `enginePowerW`). Put the source of each number in `sources`. The profile dropdown reads that array directly.
+Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are geometry (`wingspanM`, `wingAreaM2`), polar (`cd0`, `oswald`, `clMax`), masses, and either the electric set (`batteryWh`, `batteryWhPerKg`, efficiencies, `hotelPowerW`, `maxElectricPowerW`) or the fuel set (`fuelMassKg`, `bsfcGPerKwh`, `enginePowerW`). Put the source of each number in `sources`. The aircraft picker reads that array directly.
 
 ## Aircraft models
 

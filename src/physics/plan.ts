@@ -154,7 +154,7 @@ export function planAtSpeed(config: FlightConfig, speedMps: number): PlanOutcome
       reason: `Shaft power required ${cruise.shaftPowerW.toFixed(0)} W exceeds ${powerAvailable.toFixed(0)} W available at this density altitude.`,
     };
   } else if (config.cruiseAltM < config.launchAltM) {
-    block = { factor: "terrain", reason: "Cruise height is below the launch point." };
+    block = { factor: "terrain", reason: "Cruise height is below the start point." };
   } else if (climbM > 1 && climbRateMps < MIN_CLIMB_MPS) {
     block = {
       factor: "power",

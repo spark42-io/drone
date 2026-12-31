@@ -1,6 +1,9 @@
 import "./style.css";
 import type { Theme } from "./relief.ts";
-import { createScene, type CameraMode, type FlightScene, type Layer } from "./scene.ts";
+import { createScene, type CameraMode, type FlightScene, type Layer, type PinName } from "./scene.ts";
+import { createCompare, type Row } from "./compare.ts";
+import { createPlaceField } from "./placefield.ts";
+import { formatCoordinates } from "./places.ts";
 import { createTerrain, zoomForSpan } from "./terrain.ts";
 import { loadWind } from "./weather.ts";
 import {
@@ -13,6 +16,7 @@ import {
   cloneProfile,
   crabHeadingDeg,
   evaluatePerformance,
+  evaluateReach,
   evaluatePointToPoint,
   firstGroundAbove,
   haversineM,
@@ -24,10 +28,12 @@ import {
   usedByTime,
   type EnvelopeResult,
   type FlightConfig,
+  type GroundProbe,
   type LatLon,
   type PathSample,
   type PerformanceSnapshot,
   type PointToPointResult,
+  type ReachResult,
   type TerrainCheck,
 } from "./physics/index.ts";
 
@@ -35,12 +41,17 @@ type Mode = "range" | "point";
 
 const launch0: LatLon = { lat: 32.7157, lon: -117.1912 };
 const dest0: LatLon = { lat: 32.88, lon: -116.92 };
+/** A finish further than this from a new start belongs to some other plan. */
+const UNRELATED_M = 500_000;
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const state = {
   mode: "range" as Mode,
   launch: { ...launch0 },
-  dest: { ...dest0 },
+  /** Null until a finish is chosen for a start somewhere new. */
+  dest: { ...dest0 } as LatLon | null,
+  launchName: "San Diego" as string | null,
+  destName: null as string | null,
   profileId: "x8-electric",
   profile: cloneProfile(profileById("x8-electric")),
   launchAltM: 5,
@@ -66,8 +77,16 @@ const view = {
   camera: "overview" as CameraMode,
   playing: !calm,
   timeS: 0,
-  rate: 30,
+  /** Times real speed, or "fit" to show any flight in ten seconds. */
+  rate: 30 as number | "fit",
 };
+
+/** The part of the plan that can be saved and compared. Where it flies is not in it. */
+type Setup = Pick<typeof state, (typeof SETUP_KEYS)[number]>;
+const SETUP_KEYS = [
+  "profileId", "profile", "cruiseAboveLaunchM", "temperatureC", "pressureHpa", "useIsa",
+  "windSpeed", "windFrom", "reservePct", "tempDerate", "autoSpeed", "cruiseSpeedMps",
+] as const;
 
 /** The plan on screen, worked out once per change and read by every frame. */
 interface Current {
@@ -78,6 +97,9 @@ interface Current {
   /** How far along the path the aircraft gets, and when. */
   flyableM: number;
   endS: number;
+  /** The finish being checked, or null when the range shapes are shown. */
+  dest: LatLon | null;
+  wideProbe: GroundProbe;
 }
 let current: Current | null = null;
 let globe: FlightScene | null = null;
@@ -96,23 +118,23 @@ function required<T extends Element = HTMLElement>(selector: string): T {
   return node;
 }
 
-function configFromState(): FlightConfig {
+function configFor(setup: Setup): FlightConfig {
   return {
-    profile: state.profile,
+    profile: setup.profile,
     launchAltM: state.launchAltM,
-    cruiseAltM: cruiseAltM(),
+    cruiseAltM: state.launchAltM + setup.cruiseAboveLaunchM,
     destAltM: state.destAltM,
-    temperatureC: state.useIsa ? null : state.temperatureC,
-    pressureHpa: state.useIsa ? null : state.pressureHpa,
-    wind: { speedMps: state.windSpeed, fromDeg: state.windFrom },
-    reserveFraction: state.reservePct / 100,
-    tempDerate: state.tempDerate,
-    autoSpeed: state.autoSpeed,
+    temperatureC: setup.useIsa ? null : setup.temperatureC,
+    pressureHpa: setup.useIsa ? null : setup.pressureHpa,
+    wind: { speedMps: setup.windSpeed, fromDeg: setup.windFrom },
+    reserveFraction: setup.reservePct / 100,
+    tempDerate: setup.tempDerate,
+    autoSpeed: setup.autoSpeed,
     speedGoal:
-      state.mode === "point"
+      state.mode === "point" && state.dest
         ? { kind: "track", trackDeg: bearingDeg(state.launch, state.dest) }
         : { kind: "return" },
-    cruiseSpeedMps: state.cruiseSpeedMps,
+    cruiseSpeedMps: setup.cruiseSpeedMps,
   };
 }
 
@@ -127,7 +149,7 @@ function useGroundHeights(): void {
   const probe = terrain.probe(12);
   const launchM = probe(state.launch);
   if (state.launchAltAuto && launchM !== null) state.launchAltM = Math.round(launchM);
-  if (state.mode !== "point") return;
+  if (state.mode !== "point" || !state.dest) return;
   const destM = probe(state.dest);
   if (state.destAltAuto && destM !== null) state.destAltM = Math.round(destM);
 }
@@ -181,27 +203,28 @@ function schedule(): void {
 
 function draw(): void {
   useGroundHeights();
-  const config = configFromState();
+  const config = configFor(state);
   const snapshot = evaluatePerformance(config);
   const envelope = buildEnvelope(config, snapshot, 72);
+  const dest = state.mode === "point" ? state.dest : null;
   const point =
-    state.mode === "point"
+    dest
       ? evaluatePointToPoint(
           config,
           state.launch,
-          state.dest,
+          dest,
           snapshot,
-          terrain.probe(zoomForSpan(haversineM(state.launch, state.dest), state.launch.lat, 8)),
+          terrain.probe(zoomForSpan(haversineM(state.launch, dest), state.launch.lat, 8)),
         )
       : null;
-  const path = point
-    ? buildPointPath(config, state.launch, state.dest, snapshot)
+  const path = dest
+    ? buildPointPath(config, state.launch, dest, snapshot)
     : buildRangePath(config, state.launch, snapshot);
   // One coarse set of tiles covers the whole range shape.
   const wideProbe = terrain.probe(zoomForSpan(envelope.maxOneWayM * 2, state.launch.lat, 3));
   const check = point?.terrain ?? checkTerrain(path, wideProbe);
   const highGround = envelope.samples.map((sample) =>
-    state.mode === "range" && sample.reachable
+    !dest && sample.reachable
       ? firstGroundAbove(state.launch, sample.headingDeg, sample.oneWayRangeM, config.cruiseAltM, wideProbe)
       : null,
   );
@@ -216,15 +239,14 @@ function draw(): void {
   const endS = sampleAlong(path, flyableM).timeS;
   const share = current && current.endS > 0 ? view.timeS / current.endS : 0;
   view.timeS = share * endS;
-  current = { config, snapshot, path, check, flyableM, endS };
+  current = { config, snapshot, path, check, flyableM, endS, dest, wideProbe };
 
   const windy = state.windSpeed > 0.2;
   globe?.setPlan({
-    mode: state.mode,
+    mode: dest ? "point" : "range",
     launch: state.launch,
-    dest: state.mode === "point" ? state.dest : null,
+    dest,
     envelope: envelope.samples,
-    stillAirRangeM: envelope.stillAirRangeM,
     path,
     flyableM,
     stopLabel:
@@ -236,9 +258,7 @@ function draw(): void {
     cruiseAltM: config.cruiseAltM,
     windFromDeg: state.windFrom,
     windSpeedMps: state.windSpeed,
-    labels: windy
-      ? { into: `${fmtKm(envelope.headwindRangeM)} into the wind`, with: `${fmtKm(envelope.maxOneWayM)} with the wind` }
-      : { into: `${fmtKm(envelope.stillAirRangeM)} in still air`, with: "" },
+    labels: rimLabels(envelope, windy),
   });
 
   renderAnswer(snapshot, envelope, point);
@@ -246,6 +266,22 @@ function draw(): void {
   syncPanel();
   renderChart();
   showFlight();
+  renderSpot();
+  renderCompare();
+}
+
+function rimLabels(envelope: EnvelopeResult, windy: boolean) {
+  const at = (headingDeg: number, key: "oneWayRangeM" | "returnRangeM", text: string) => {
+    const gap = (deg: number) => Math.abs(((deg - headingDeg + 540) % 360) - 180);
+    const near = envelope.samples.reduce((best, sample) =>
+      gap(sample.headingDeg) < gap(best.headingDeg) ? sample : best,
+    );
+    return { headingDeg: near.headingDeg, rangeM: near[key], text: `${text} ${fmtKm(near[key])}` };
+  };
+  // Side on to the wind, so it stays clear of the flight drawn along it.
+  const labels = [at(state.windFrom + 90, "returnRangeM", "There and back"), at(state.windFrom, "oneWayRangeM", "One way")];
+  if (windy) labels.push(at(state.windFrom + 180, "oneWayRangeM", "One way"));
+  return labels;
 }
 
 function terrainNote(
@@ -253,10 +289,10 @@ function terrainNote(
   highGround: Array<number | null | undefined>,
   hasPath: boolean,
 ): string {
-  if (state.mode === "range") {
+  if (!current?.dest) {
     const hits = highGround.filter((hit) => typeof hit === "number");
     if (hits.length > 0) {
-      return `Hills rise above this height in ${Math.round((hits.length / highGround.length) * 100)}% of directions, the nearest ${fmtKm(Math.min(...hits))} out. The blue line shows battery or fuel reach only.`;
+      return `Hills rise above this height in ${Math.round((hits.length / highGround.length) * 100)}% of directions, the nearest ${fmtKm(Math.min(...hits))} out. The blue shapes show battery or fuel reach only. Point at the map, or tap it, to check a spot.`;
     }
   }
   const missing = (hasPath && !check.complete) || highGround.includes(undefined);
@@ -272,13 +308,28 @@ function facts(items: Array<[string, string]>): string {
 
 function renderAnswer(snapshot: PerformanceSnapshot, envelope: EnvelopeResult, point: PointToPointResult | null): void {
   if (!point) {
+    const { minReturnM, maxReturnM, minOneWayM, maxOneWayM } = envelope;
+    const spread = (low: number, high: number) =>
+      high - low < 1000 ? "in any direction" : `any direction, ${fmtKm(high)} at best`;
     const html = snapshot.blocked
       ? `<strong class="no">Cannot fly</strong><p>${snapshot.blockReason ?? ""}</p>`
-      : `<strong>${bigKm(snapshot.stillAirRangeM)}</strong><p>one way in still air, with ${state.reservePct}% kept in reserve</p>` +
+      : (state.mode === "point" ? `<p>Choose a finish: search, pick it on the map, or point at a spot to check it first.</p>` : "") +
+        `<div class="zones">
+          <div class="home"><h2>There and back</h2>${
+            minReturnM > 0
+              ? `<strong>${bigKm(minReturnM)}</strong><p>${spread(minReturnM, maxReturnM)}</p>`
+              : `<strong class="no">None</strong><p>it could not come home</p>`
+          }</div>
+          <div><h2>One way</h2>${
+            minOneWayM > 0
+              ? `<strong>${bigKm(minOneWayM)}</strong><p>${spread(minOneWayM, maxOneWayM)}</p>`
+              : `<strong>${bigKm(maxOneWayM)}</strong><p>with the wind only</p>`
+          }</div>
+        </div>` +
         facts([
-          ["Into the wind", fmtKm(envelope.headwindRangeM)],
-          ["Out and back", envelope.minReturnM > 0 ? `${fmtKm(envelope.minReturnM)} out` : "Not possible"],
           ["In the air", fmtTime(snapshot.enduranceS)],
+          ["In still air", fmtKm(snapshot.stillAirRangeM)],
+          ["Kept back", `${state.reservePct}%`],
         ]);
     setHtml(answerEl, html);
     return;
@@ -359,7 +410,7 @@ function renderChart(): void {
   const land = check.ground.map((item) => at(item.distanceM, item.groundM));
   const floor = height - PAD.bottom;
   const end = path[path.length - 1];
-  const homeward = state.mode === "range";
+  const homeward = !current.dest;
   chartEl.innerHTML = `
     ${land.length > 1 ? `<polygon class="land" points="${PAD.left},${floor + 2} ${land.join(" ")} ${stripX(check.ground[check.ground.length - 1].distanceM)},${floor + 2}" />` : ""}
     <polyline class="route ahead" points="${line(0, current.flyableM)}" />
@@ -368,9 +419,9 @@ function renderChart(): void {
     <line class="cursor" id="cursor" y1="${PAD.top - 6}" y2="${floor}" />
     <circle class="dot" id="dot" r="6" />
     <text x="${PAD.left}" y="11">Cruise ${config.cruiseAltM.toFixed(0)} m above sea level</text>
-    <text x="${PAD.left}" y="${height - 2}">Launch</text>
+    <text x="${PAD.left}" y="${height - 2}">Start</text>
     ${homeward ? `<text x="${width / 2}" y="${height - 2}" text-anchor="middle">Turn for home, ${fmtKm(end.distanceM / 2)}</text>` : ""}
-    <text x="${width - PAD.right}" y="${height - 2}" text-anchor="end">${homeward ? "Back at launch" : `Destination, ${fmtKm(end.distanceM)}`}</text>`;
+    <text x="${width - PAD.right}" y="${height - 2}" text-anchor="end">${homeward ? "Back at start" : `Finish, ${fmtKm(end.distanceM)}`}</text>`;
 }
 
 function line(fromM: number, toM: number): string {
@@ -416,8 +467,8 @@ function showFlight(): void {
   const seconds = Math.max(b.timeS - a.timeS, 1e-6);
   const turnM = path[path.length - 1].distanceM / 2;
   const track =
-    state.mode === "point"
-      ? bearingDeg(state.launch, state.dest)
+    flight.dest
+      ? bearingDeg(state.launch, flight.dest)
       : (config.wind.speedMps > 0.2 ? config.wind.fromDeg : 90) + (now.distanceM >= turnM ? 180 : 0);
   const speed = (b.distanceM - a.distanceM) / seconds;
   globe?.setPose({
@@ -479,7 +530,7 @@ function tick(now: number): void {
         view.timeS = 0;
       }
     } else {
-      view.timeS = Math.min(current.endS, view.timeS + seconds * view.rate);
+      view.timeS = Math.min(current.endS, view.timeS + seconds * (view.rate === "fit" ? current.endS / 10 : view.rate));
     }
     showFlight();
   }
@@ -526,8 +577,10 @@ function renderChoices(): void {
   choices.querySelectorAll<HTMLButtonElement>("[data-profile]").forEach((button) => {
     button.addEventListener("click", () => {
       const id = button.dataset.profile ?? state.profileId;
+      const { payloadKg } = state.profile;
       state.profileId = id;
-      state.profile = cloneProfile(profileById(id));
+      // The payload is the user's, so it moves to the next aircraft with them.
+      state.profile = { ...cloneProfile(profileById(id)), payloadKg };
       state.cruiseSpeedMps = state.profile.cruiseSpeedMps;
       globe?.setAircraft(`/models/${id}.glb`);
       renderSettings();
@@ -547,6 +600,10 @@ function syncPanel(): void {
   press("[data-wind-speed]", (button) => Number(button.dataset.windSpeed) === state.windSpeed);
   press("[data-layer]", (button) => button.dataset.layer === view.layer);
   press("[data-camera]", (button) => button.dataset.camera === view.camera);
+  press("[data-pick]", (button) => button.dataset.pick === picking);
+  required("#finish-stop").hidden = state.mode !== "point";
+  startField.show(state.launchName ?? formatCoordinates(state.launch));
+  finishField.show(state.dest ? state.destName ?? formatCoordinates(state.dest) : "");
   press("#mode-range", () => state.mode === "range");
   press("#mode-point", () => state.mode === "point");
   const { payloadKg } = state.profile;
@@ -601,12 +658,12 @@ function renderSettings(): void {
     ${field("speed", "Cruise speed", "m/s", state.cruiseSpeedMps, 8, p.maxSpeedMps, 0.1)}
     <label class="check"><input id="auto-speed" type="checkbox" ${state.autoSpeed ? "checked" : ""}/> Pick the best speed for this wind</label>
     ${field("reserve", "Keep in reserve", "%", state.reservePct, 0, 50, 1)}
-    ${field("cruise-alt", "Cruise height above launch", "m", state.cruiseAboveLaunchM, 20, 4000, 10)}
+    ${field("cruise-alt", "Cruise height above start", "m", state.cruiseAboveLaunchM, 20, 4000, 10)}
   `;
   required("#weather-fields").innerHTML = `
     ${field("wind", "Wind speed at cruise height", "m/s", state.windSpeed, 0, 22, 0.1)}
-    ${field("launch-alt", "Launch height above sea level", "m", state.launchAltM, 0, 6000, 1)}
-    ${field("dest-alt", "Destination height above sea level", "m", state.destAltM, 0, 6000, 1)}
+    ${field("launch-alt", "Start height above sea level", "m", state.launchAltM, 0, 6000, 1)}
+    ${field("dest-alt", "Finish height above sea level", "m", state.destAltM, 0, 6000, 1)}
     <label class="check"><input id="isa" type="checkbox" ${state.useIsa ? "checked" : ""}/> Use standard air</label>
     ${field("temp", "Temperature at cruise height", "°C", air.temperatureC, -50, 45, 0.1)}
     ${field("pressure", "Pressure at cruise height", "hPa", air.pressureHpa, 300, 1050, 1)}
@@ -705,20 +762,192 @@ function setMode(mode: Mode): void {
   if (state.mode === mode) return;
   state.mode = mode;
   view.timeS = 0;
+  stopPicking();
+  closeSpot();
+  const lost = dropUnrelatedFinish();
   draw();
   if (view.camera === "overview") globe?.frame();
+  if (lost) startPicking("dest");
 }
 
-function movePin(name: "launch" | "dest", point: LatLon): void {
+// ---- Start and finish ------------------------------------------------------------
+
+/** Forget a finish left behind on another part of the world. True if one is now needed. */
+function dropUnrelatedFinish(): boolean {
+  if (state.dest && haversineM(state.launch, state.dest) > UNRELATED_M) {
+    state.dest = null;
+    state.destName = null;
+  }
+  return state.mode === "point" && !state.dest;
+}
+
+function movePin(name: PinName, point: LatLon, label: string | null = null): void {
   if (name === "launch") {
-    state.launch = point;
+    state.launch = { lat: point.lat, lon: point.lon };
+    state.launchName = label;
     state.launchAltAuto = true;
   } else {
-    state.dest = point;
+    state.dest = { lat: point.lat, lon: point.lon };
+    state.destName = label;
     state.destAltAuto = true;
   }
+  required("#route-status").textContent = "";
   view.timeS = 0;
   schedule();
+}
+
+/** Place a pin from a search or the device's location, and go and look at it. */
+function placeAndLook(name: PinName, point: LatLon, label: string | null): void {
+  stopPicking();
+  closeSpot();
+  movePin(name, point, label);
+  const needed = name === "launch" && dropUnrelatedFinish();
+  draw();
+  if (view.camera === "overview") globe?.frame();
+  if (needed) startPicking("dest");
+}
+
+let picking: PinName | null = null;
+
+function startPicking(name: PinName): void {
+  closeSpot();
+  picking = name;
+  setCamera("overview");
+  globe?.setPicking(name);
+  required("#picker-text").textContent = `Click the map to set the ${name === "launch" ? "start" : "finish"}`;
+  required("#picker").hidden = false;
+  if (!settingsEl.hidden) showSettings(false);
+  if (innerWidth <= 1180) showCompare(false);
+  syncPanel();
+}
+
+function stopPicking(): void {
+  if (!picking) return;
+  picking = null;
+  globe?.setPicking(null);
+  required("#picker").hidden = true;
+  closeSpot();
+  syncPanel();
+}
+
+function useMyLocation(): void {
+  const status = required("#route-status");
+  if (!navigator.geolocation) {
+    status.textContent = "This browser cannot share a location.";
+    return;
+  }
+  status.textContent = "Finding your location…";
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => placeAndLook("launch", { lat: coords.latitude, lon: coords.longitude }, "My location"),
+    () => {
+      status.textContent = "Your location is not available. Search or pick on the map instead.";
+    },
+    { timeout: 15_000 },
+  );
+}
+
+const startField = createPlaceField(required("#start-input"), required("#start-list"), {
+  actions: [
+    { text: "Use my location", run: useMyLocation },
+    { text: "Pick on the map", run: () => startPicking("launch") },
+  ],
+  onPlace: (point, label) => placeAndLook("launch", point, label),
+});
+const finishField = createPlaceField(required("#finish-input"), required("#finish-list"), {
+  actions: [{ text: "Pick on the map", run: () => startPicking("dest") }],
+  onPlace: (point, label) => placeAndLook("dest", point, label),
+});
+
+// ---- Checking one spot -------------------------------------------------------------
+
+const spotEl = required("#spot");
+/** The spot being checked. Clicking holds it open with buttons; pointing does not. */
+let spot: { point: LatLon; x: number; y: number; held: boolean } | null = null;
+
+function closeSpot(): void {
+  if (!spot) return;
+  spot = null;
+  spotEl.hidden = true;
+  globe?.setSpot(null, true);
+}
+
+function hoverSpot(point: LatLon | null, at: { x: number; y: number }): void {
+  if (spot?.held) return;
+  // With a finish chosen the route is the answer, so pointing stays quiet.
+  if (!point || (current?.dest && picking !== "dest") || picking === "launch") {
+    closeSpot();
+    return;
+  }
+  spot = { point, x: at.x, y: at.y, held: false };
+  scheduleSpot();
+}
+
+let spotQueued = false;
+function scheduleSpot(): void {
+  if (spotQueued) return;
+  spotQueued = true;
+  requestAnimationFrame(() => {
+    spotQueued = false;
+    renderSpot();
+  });
+}
+
+function describeSpot(reach: ReachResult): { verdict: string; detail: string; good: boolean } {
+  const away = `${fmtKm(reach.distanceM)} from start`;
+  const unchecked = reach.complete ? "" : terrain.failing() ? "\nHills not checked" : "\nChecking for hills…";
+  switch (reach.verdict) {
+    case "return":
+      return { verdict: "There and back", detail: `${away}, ${fmtTime(reach.timeS)} each way in this wind${unchecked}`, good: true };
+    case "one-way":
+      return { verdict: "One way only", detail: `${away}, ${fmtTime(reach.timeS)}${unchecked}`, good: true };
+    case "hill":
+      return {
+        verdict: "Hills in the way",
+        detail: reach.hitAtM ? `${away}, blocked ${fmtKm(reach.hitAtM)} out` : `${away}, higher than cruise height`,
+        good: false,
+      };
+    case "too-far":
+      return { verdict: "Out of reach", detail: `${away}, ${fmtKm(reach.shortfallM)} too far`, good: false };
+    case "grounded":
+      return { verdict: "Cannot fly", detail: "See the plan for the reason", good: false };
+  }
+}
+
+function renderSpot(): void {
+  if (!spot || !current) return;
+  const { point, held } = spot;
+  const { config, snapshot, wideProbe } = current;
+  // Pointing uses the heights already loaded. A held spot is worth finer ones.
+  const probe = held ? terrain.probe(zoomForSpan(haversineM(state.launch, point), state.launch.lat, 8)) : wideProbe;
+  const { verdict, detail, good } = describeSpot(evaluateReach(config, state.launch, point, snapshot, probe));
+  required("#spot-verdict").textContent = verdict;
+  required("#spot-detail").textContent = detail;
+  spotEl.classList.toggle("no", !good);
+  spotEl.classList.toggle("open", held);
+  spotEl.hidden = false;
+  const map = required("#map").getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = spotEl;
+  const left = spot.x + 18 + width > map.width - 8 ? spot.x - width - 18 : spot.x + 18;
+  spotEl.style.left = `${Math.max(8, left)}px`;
+  spotEl.style.top = `${Math.min(map.height - height - 8, Math.max(8, spot.y - height / 2))}px`;
+  globe?.setSpot(point, good);
+}
+
+/** One click places a pin when one is being picked. Otherwise it asks what to do there. */
+function clickMap(point: LatLon, at: { x: number; y: number }): void {
+  if (picking) {
+    const name = picking;
+    stopPicking();
+    movePin(name, point);
+    if (name === "launch" && dropUnrelatedFinish()) startPicking("dest");
+    return;
+  }
+  if (spot?.held) {
+    closeSpot();
+    return;
+  }
+  spot = { point, x: at.x, y: at.y, held: true };
+  renderSpot();
 }
 
 function applyTheme(): void {
@@ -733,9 +962,147 @@ function applyTheme(): void {
 
 function showSettings(open: boolean): void {
   if (open) renderSettings();
+  if (open) showCompare(false);
   settingsEl.hidden = !open;
   required("#settings-toggle").setAttribute("aria-expanded", String(open));
   if (open && settingsEl.offsetParent && innerWidth <= 860) settingsEl.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
+}
+
+// ---- Comparing setups ----------------------------------------------------------------
+
+const compareEl = required("#compare");
+const SAVED_KEY = "wing-range-setups";
+const MOST_SETUPS = 12;
+
+function readSaved(): Array<{ id: string; setup: Setup }> {
+  try {
+    const list = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]") as Array<{ id: string; setup: Setup }>;
+    // Fill anything an older save is missing from today's defaults.
+    return list.map(({ id, setup }) => ({
+      id,
+      setup: { ...takeSetup(state), ...setup, profile: { ...cloneProfile(profileById(setup.profileId)), ...setup.profile } },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function takeSetup(from: Setup): Setup {
+  const copy = Object.fromEntries(SETUP_KEYS.map((key) => [key, from[key]]));
+  return structuredClone(copy) as Setup;
+}
+
+const saved = readSaved();
+let savedCount = saved.length;
+
+function keepSaved(status: string): void {
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+  } catch {
+    status = "This browser will forget these setups when the page closes.";
+  }
+  required("#save-status").textContent = status;
+  schedule();
+}
+
+function describeSetup(setup: Setup): string {
+  const { profile } = setup;
+  const standard = profileById(setup.profileId);
+  const parts = [
+    `${profile.payloadKg.toFixed(2)} kg payload`,
+    setup.windSpeed < 0.2 ? "calm" : `${Number(setup.windSpeed.toFixed(1))} m/s from ${windName(setup.windFrom)}`,
+    `${setup.cruiseAboveLaunchM.toFixed(0)} m up`,
+  ];
+  // Only what has been changed from the standard aircraft, so the line stays short.
+  if (setup.autoSpeed) parts.push("best speed");
+  else if (setup.cruiseSpeedMps !== standard.cruiseSpeedMps) parts.push(`${setup.cruiseSpeedMps.toFixed(1)} m/s airspeed`);
+  if (profile.batteryWh !== standard.batteryWh) parts.push(`${profile.batteryWh.toFixed(0)} Wh`);
+  if (profile.fuelMassKg !== standard.fuelMassKg) parts.push(`${profile.fuelMassKg.toFixed(2)} kg fuel`);
+  if (!setup.useIsa && setup.temperatureC !== null) parts.push(`${setup.temperatureC.toFixed(0)} °C`);
+  if (setup.reservePct !== 20) parts.push(`${setup.reservePct.toFixed(0)}% reserve`);
+  const shape = ["emptyMassKg", "cd0", "oswald", "wingspanM", "wingAreaM2", "bsfcGPerKwh", "enginePowerW"] as const;
+  if (shape.some((key) => profile[key] !== standard[key])) parts.push("edited airframe");
+  return parts.join(", ");
+}
+
+const sameSetup = (a: Setup, b: Setup) => JSON.stringify(takeSetup(a)) === JSON.stringify(takeSetup(b));
+
+function renderCompare(): void {
+  if (compareEl.hidden || !current) return;
+  const { dest } = current;
+  const probe = dest ? terrain.probe(zoomForSpan(haversineM(state.launch, dest), state.launch.lat, 8)) : null;
+  const row = (id: string, name: string, setup: Setup): Row => {
+    const config = configFor(setup);
+    const check = dest && probe ? evaluatePointToPoint(config, state.launch, dest, evaluatePerformance(config), probe) : null;
+    return {
+      id,
+      name,
+      detail: describeSetup(setup),
+      config,
+      arrives: check && (!check.feasible || check.terrain?.complete || terrain.failing()) ? check.feasible : null,
+      onMap: id === "now" || sameSetup(setup, state),
+    };
+  };
+  const nameOf = (setup: Setup) => SHORT_NAMES[setup.profileId] ?? setup.profile.name;
+  compare.update(
+    current.config,
+    dest ? { from: state.launch, to: dest, distanceM: haversineM(state.launch, dest) } : null,
+    [row("now", `Now: ${nameOf(state)}`, state), ...saved.map(({ id, setup }) => row(id, nameOf(setup), setup))],
+  );
+  required<HTMLButtonElement>("#save-setup").disabled = saved.some(({ setup }) => sameSetup(setup, state));
+}
+
+function addSetup(setup: Setup): boolean {
+  if (saved.length >= MOST_SETUPS || saved.some((item) => sameSetup(item.setup, setup))) return false;
+  savedCount += 1;
+  saved.push({ id: `${Date.now()}-${savedCount}`, setup });
+  return true;
+}
+
+const compare = createCompare({
+  onSet: (id, value) => {
+    if (id === "payload") applyField("payload", value);
+    if (id === "wind") applyField("wind", value);
+    if (id === "height") applyField("cruise-alt", value);
+    if (id === "temperature") applyField("temp", value);
+    if (id === "reserve") applyField("reserve", value);
+    if (id === "energy") applyField(state.profile.propulsion === "electric" ? "battery" : "fuel", value);
+    if (id === "speed") {
+      state.autoSpeed = false;
+      applyField("speed", value);
+    }
+    schedule();
+  },
+  onFly: (id) => {
+    const found = saved.find((item) => item.id === id);
+    if (!found) return;
+    const changed = found.setup.profileId !== state.profileId;
+    Object.assign(state, takeSetup(found.setup));
+    if (changed) globe?.setAircraft(`/models/${state.profileId}.glb`);
+    view.timeS = 0;
+    restS = 0;
+    setPlaying(true);
+    draw();
+    if (view.camera === "overview") globe?.frame();
+  },
+  onRemove: (id) => {
+    const at = saved.findIndex((item) => item.id === id);
+    if (at < 0) return;
+    saved.splice(at, 1);
+    keepSaved("Setup removed.");
+  },
+});
+
+function showCompare(open: boolean): void {
+  if (compareEl.hidden === !open) return;
+  if (open) showSettings(false);
+  compareEl.hidden = !open;
+  required("#app").classList.toggle("comparing", open);
+  required("#compare-toggle").setAttribute("aria-expanded", String(open));
+  closeSpot();
+  if (open) renderCompare();
+  if (view.camera === "overview") globe?.frame();
+  if (open && innerWidth <= 860) compareEl.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
 }
 
 const onClick = (selector: string, run: (button: HTMLButtonElement) => void) =>
@@ -749,9 +1116,38 @@ onClick("#theme-toggle", () => {
   view.theme = view.theme === "dark" ? "light" : "dark";
   applyTheme();
 });
-onClick("#about-toggle", () => required<HTMLDialogElement>("#about-dialog").showModal());
+// The explanation page works through the plan on screen.
+document.querySelectorAll<HTMLAnchorElement>(".learn a").forEach((link) =>
+  link.addEventListener("click", () => {
+    if (!current) return;
+    sessionStorage.setItem("wing-range-plan", JSON.stringify({ profileId: state.profileId, config: current.config }));
+  }),
+);
 onClick("#settings-toggle", () => showSettings(settingsEl.hidden !== false));
 onClick("#settings-close", () => showSettings(false));
+onClick("#compare-toggle", () => showCompare(compareEl.hidden !== false));
+onClick("#compare-close", () => showCompare(false));
+onClick("#save-setup", () => {
+  if (addSetup(takeSetup(state))) keepSaved("Saved. Change something and save again to compare.");
+  else if (saved.length >= MOST_SETUPS) keepSaved(`The list holds ${MOST_SETUPS} setups. Remove one first.`);
+});
+onClick("#add-aircraft", () => {
+  let added = 0;
+  if (addSetup(takeSetup(state))) added += 1;
+  for (const { id } of PROFILES) {
+    if (id === state.profileId) continue;
+    const profile = { ...cloneProfile(profileById(id)), payloadKg: state.profile.payloadKg };
+    // Same load and weather, each aircraft at its own normal cruise speed.
+    if (addSetup({ ...takeSetup(state), profileId: id, profile, cruiseSpeedMps: profile.cruiseSpeedMps })) added += 1;
+  }
+  keepSaved(
+    added > 0
+      ? "Added, with the same payload and weather."
+      : saved.length >= MOST_SETUPS
+        ? `The list holds ${MOST_SETUPS} setups. Remove one first.`
+        : "All three aircraft are already listed.",
+  );
+});
 onClick("#live-wind", () => void useLiveWind());
 onClick("#play", () => setPlaying(!view.playing));
 onClick("[data-wind-speed]", (button) => {
@@ -765,12 +1161,62 @@ onClick("[data-layer]", (button) => {
   applyTheme();
   syncPanel();
 });
-onClick("[data-camera]", (button) => {
-  view.camera = button.dataset.camera as CameraMode;
-  globe?.setCamera(view.camera);
-  if (view.camera === "follow" && !view.playing && !calm) setPlaying(true);
+function setCamera(camera: CameraMode): void {
+  if (view.camera === camera) return;
+  view.camera = camera;
+  if (camera === "follow") {
+    stopPicking();
+    closeSpot();
+    if (!view.playing && !calm) setPlaying(true);
+  }
+  globe?.setCamera(camera);
   syncPanel();
+}
+
+onClick("[data-camera]", (button) => {
+  if (button.dataset.camera === view.camera && view.camera === "overview") globe?.frame();
+  setCamera(button.dataset.camera as CameraMode);
 });
+onClick("[data-pick]", (button) => {
+  const name = button.dataset.pick as PinName;
+  if (picking === name) stopPicking();
+  else startPicking(name);
+});
+onClick("#picker-cancel", () => stopPicking());
+onClick("#swap", () => {
+  if (!state.dest) return;
+  [state.launch, state.dest] = [state.dest, state.launch];
+  [state.launchName, state.destName] = [state.destName, state.launchName];
+  state.launchAltAuto = true;
+  state.destAltAuto = true;
+  view.timeS = 0;
+  schedule();
+});
+onClick("#spot-start", () => {
+  const point = spot?.point;
+  closeSpot();
+  if (!point) return;
+  movePin("launch", point);
+  if (dropUnrelatedFinish()) startPicking("dest");
+});
+onClick("#spot-finish", () => {
+  const point = spot?.point;
+  closeSpot();
+  if (!point) return;
+  movePin("dest", point);
+  if (state.mode === "range") setMode("point");
+});
+// A held spot belongs to one place on screen, so moving the view lets it go.
+for (const kind of ["pointerdown", "wheel"]) {
+  required("#map").addEventListener(
+    kind,
+    () => {
+      if (kind === "wheel" || !spot?.held) closeSpot();
+    },
+    { passive: true },
+  );
+}
+
 answerEl.addEventListener("click", (event) => {
   const height = (event.target as HTMLElement).closest<HTMLElement>("#fix")?.dataset.height;
   if (!height) return;
@@ -780,7 +1226,11 @@ answerEl.addEventListener("click", (event) => {
   schedule();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") showSettings(false);
+  if (event.key !== "Escape") return;
+  if (spot?.held) closeSpot();
+  else if (picking) stopPicking();
+  else if (!settingsEl.hidden) showSettings(false);
+  else showCompare(false);
 });
 
 required<HTMLInputElement>("#payload").addEventListener("input", (event) => {
@@ -793,7 +1243,8 @@ required<HTMLInputElement>("#cruise-main").addEventListener("input", (event) => 
   schedule();
 });
 required<HTMLSelectElement>("#playback").addEventListener("change", (event) => {
-  view.rate = Number((event.target as HTMLSelectElement).value);
+  const { value } = event.target as HTMLSelectElement;
+  view.rate = value === "fit" ? "fit" : Number(value);
 });
 
 required("#dial-ticks").innerHTML = Array.from(
@@ -834,19 +1285,24 @@ new ResizeObserver(() => {
 
 globe = createScene(required("#map"), terrain, {
   calm,
-  onPick: (point) => movePin(state.mode === "range" ? "launch" : "dest", point),
-  onDrag: movePin,
+  onPick: clickMap,
+  onHover: hoverSpot,
+  onDrag: (name, point) => {
+    closeSpot();
+    movePin(name, point);
+  },
   insets: () => {
     if (innerWidth <= 860) return { left: 0, bottom: 0 };
     const map = required("#map").getBoundingClientRect();
     return {
-      left: required(".panel").getBoundingClientRect().right,
+      left: (compareEl.hidden ? required(".panel") : compareEl).getBoundingClientRect().right,
       bottom: map.bottom - required(".flight").getBoundingClientRect().top,
     };
   },
 });
 globe.setAircraft(`/models/${state.profileId}.glb`);
 applyTheme();
+if (innerWidth > 1280) showCompare(true);
 renderChoices();
 renderSettings();
 setPlaying(view.playing);

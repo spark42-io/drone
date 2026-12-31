@@ -6,6 +6,7 @@ import { cloneProfile, profileById } from "./profiles.ts";
 import {
   buildEnvelope,
   evaluatePerformance,
+  evaluateReach,
   evaluatePointToPoint,
   grossMassKg,
 } from "./mission.ts";
@@ -184,6 +185,37 @@ describe("the two modes agree", () => {
       });
     }
   }
+});
+
+describe("checking one spot", () => {
+  for (const id of ["x8-electric", "x8-fuel", "compact-electric"]) {
+    it(`changes its answer exactly at the edges of the range shapes (${id})`, () => {
+      const config = baseConfig(id);
+      config.wind = { speedMps: 6, fromDeg: 280 };
+      const snap = evaluatePerformance(config);
+      const flat = () => config.launchAltM;
+      for (const sample of buildEnvelope(config, snap, 8).samples) {
+        const at = (metres: number) =>
+          evaluateReach(config, LAUNCH, destinationPoint(LAUNCH, sample.headingDeg, metres), snap, flat).verdict;
+        assert.equal(at(sample.returnRangeM - 20), "return");
+        assert.equal(at(sample.returnRangeM + 20), "one-way");
+        assert.equal(at(sample.oneWayRangeM - 20), "one-way");
+        assert.equal(at(sample.oneWayRangeM + 20), "too-far");
+      }
+    });
+  }
+
+  it("says when hills or a grounded aircraft are the problem", () => {
+    const config = baseConfig();
+    config.launchAltM = 0;
+    const spot = destinationPoint(LAUNCH, 90, 30000);
+    const ridge = (point: LatLon) => (Math.abs(point.lon - (LAUNCH.lon + 0.192)) < 0.01 ? 440 : 0);
+    const reach = evaluateReach(config, LAUNCH, spot, evaluatePerformance(config), ridge);
+    assert.equal(reach.verdict, "hill");
+    assert.ok(reach.hitAtM && Math.abs(reach.hitAtM - 17000) < 700);
+    config.cruiseSpeedMps = 8;
+    assert.equal(evaluateReach(config, LAUNCH, spot, evaluatePerformance(config)).verdict, "grounded");
+  });
 });
 
 describe("fuel burn", () => {

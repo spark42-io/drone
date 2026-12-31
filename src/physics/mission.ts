@@ -33,6 +33,7 @@ import type {
   LimitFactor,
   PerformanceSnapshot,
   PointToPointResult,
+  ReachResult,
   WarningItem,
 } from "./types.ts";
 
@@ -131,7 +132,7 @@ export function evaluatePerformance(config: FlightConfig): PerformanceSnapshot {
   };
 }
 
-function headingRange(
+export function headingRange(
   config: FlightConfig,
   snapshot: PerformanceSnapshot,
   headingDeg: number,
@@ -313,7 +314,7 @@ function evaluateRoute(
     return fail(
       base,
       "terrain",
-      `The destination is ${(config.destAltM - config.cruiseAltM).toFixed(0)} m higher than cruise height.`,
+      `The finish is ${(config.destAltM - config.cruiseAltM).toFixed(0)} m higher than cruise height.`,
     );
   }
 
@@ -359,6 +360,34 @@ function evaluateRoute(
   };
 }
 
+/**
+ * How a single spot stands: there and back, one way, or not at all.
+ * Uses the same solver as the range shapes and the route check.
+ */
+export function evaluateReach(
+  config: FlightConfig,
+  launch: LatLon,
+  spot: LatLon,
+  snapshot: PerformanceSnapshot,
+  groundAt?: GroundProbe,
+): ReachResult {
+  const landM = groundAt?.(spot) ?? config.launchAltM;
+  const there = evaluateRoute({ ...config, destAltM: landM }, launch, spot, snapshot, groundAt);
+  const result = {
+    distanceM: there.distanceM,
+    timeS: there.flightTimeS,
+    shortfallM: there.shortfallM,
+    hitAtM: there.terrain?.hitAtM ?? null,
+    complete: there.terrain?.complete ?? false,
+  };
+  if (snapshot.blocked) return { ...result, verdict: "grounded" };
+  if (!there.feasible) {
+    return { ...result, verdict: there.limitingFactor === "terrain" ? "hill" : "too-far" };
+  }
+  const { returnRangeM } = headingRange(config, snapshot, there.bearingDeg);
+  return { ...result, verdict: there.distanceM <= returnRangeM ? "return" : "one-way" };
+}
+
 export function stillAirCircle(launch: LatLon, rangeM: number, n = 90): LatLon[] {
   const points: LatLon[] = [];
   for (let i = 0; i < n; i += 1) {
@@ -367,5 +396,5 @@ export function stillAirCircle(launch: LatLon, rangeM: number, n = 90): LatLon[]
   return points;
 }
 
-export { energyMassKg, grossMassKg } from "./plan.ts";
+export { energyMassKg, grossMassKg, usableBudget } from "./plan.ts";
 export type { CruisePoint };
