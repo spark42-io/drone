@@ -14,6 +14,9 @@
 import { G0 } from "./atmosphere.ts";
 import type { CruisePoint, DroneProfile } from "./types.ts";
 
+/** Alternator and rectifier losses when a piston engine also feeds the avionics. */
+export const GENERATOR_EFFICIENCY = 0.6;
+
 export function aspectRatio(wingspanM: number, wingAreaM2: number): number {
   return (wingspanM * wingspanM) / wingAreaM2;
 }
@@ -76,7 +79,9 @@ export function evaluateCruise(
   const cd = dragCoefficient(cl, profile.cd0, profile.oswald, ar);
   const dragN = q * profile.wingAreaM2 * cd;
   const aeroPowerW = dragN * v;
-  const shaftPowerW = aeroPowerW / profile.propEfficiency;
+  const generatorW =
+    profile.propulsion === "fuel" ? profile.hotelPowerW / GENERATOR_EFFICIENCY : 0;
+  const shaftPowerW = aeroPowerW / profile.propEfficiency + generatorW;
   const electricPowerW =
     shaftPowerW / profile.motorEscEfficiency + profile.hotelPowerW;
   const fuelFlowKgS =

@@ -88,7 +88,7 @@ export const PROFILES: DroneProfile[] = [
       "Smaller foam fixed-wing with a modest Li-ion pack. Useful as a contrast case: higher wing loading margin, shorter still-air range.",
     sources: [
       "Representative 1.6 m foam wing, 0.36 m², cruise near 16 m/s. Not a specific commercial type.",
-      "CD0 0.036 and Oswald 0.74 give (L/D)max near 9.5 with a blunt payload nose.",
+      "CD0 0.036 and Oswald 0.74 give (L/D)max near 10.7 with a blunt payload nose.",
     ],
     wingspanM: 1.6,
     wingAreaM2: 0.36,

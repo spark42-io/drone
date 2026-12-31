@@ -71,7 +71,45 @@ export interface FlightConfig {
   reserveFraction: number;
   tempDerate: boolean;
   autoSpeed: boolean;
+  /**
+   * What automatic speed should stretch. "return" is the distance it can fly out
+   * and still come home in the worst direction. "track" is one way on a bearing.
+   */
+  speedGoal?: { kind: "return" } | { kind: "track"; trackDeg: number };
   cruiseSpeedMps: number;
+}
+
+/** Heights above sea level for one flight. */
+export interface FlightHeights {
+  launchM: number;
+  cruiseM: number;
+  landM: number;
+}
+
+/**
+ * How the aircraft spends its budget at one airspeed. Budget is watt-hours for
+ * electric aircraft and kilograms for fuel.
+ */
+export interface FlightPlan {
+  speedMps: number;
+  climbRateMps: number;
+  sinkRateMps: number;
+  /** Budget left once the reserve is set aside. */
+  available: number;
+  climbPerS: number;
+  descentPerS: number;
+  cruiseTimeS: (budget: number) => number;
+  cruiseUse: (timeS: number) => number;
+}
+
+export interface LegPlan {
+  /** Highest point actually reached. Lower than cruise height on a short hop. */
+  peakM: number;
+  climbS: number;
+  cruiseS: number;
+  descentS: number;
+  timeS: number;
+  used: number;
 }
 
 export interface CruisePoint {
@@ -83,6 +121,7 @@ export interface CruisePoint {
   liftToDrag: number;
   dragN: number;
   aeroPowerW: number;
+  /** Power at the shaft. On fuel aircraft this includes the generator load. */
   shaftPowerW: number;
   electricPowerW: number;
   fuelFlowKgS: number;
@@ -105,11 +144,14 @@ export interface PerformanceSnapshot {
   reservedEnergyWh: number;
   tempFactor: number;
   cruise: CruisePoint;
+  plan: FlightPlan;
+  /** Take-off to landing back at launch height. */
   enduranceS: number;
   stillAirRangeM: number;
   bestLd: number;
   warnings: WarningItem[];
   blocked: boolean;
+  blockFactor: LimitFactor | null;
   blockReason: string | null;
 }
 
@@ -127,6 +169,8 @@ export interface EnvelopeResult {
   maxOneWayM: number;
   minOneWayM: number;
   maxReturnM: number;
+  /** Out-and-back distance in the worst direction, so it holds for all of them. */
+  minReturnM: number;
   headwindRangeM: number;
   tailwindRangeM: number;
   crosswindRangeM: number;
@@ -141,7 +185,7 @@ export type LimitFactor =
   | "power"
   | "stall"
   | "mass"
-  | "speed";
+  | "terrain";
 
 export interface PointToPointResult {
   distanceM: number;
@@ -159,8 +203,39 @@ export interface PointToPointResult {
   achievableM: number;
   limitingFactor: LimitFactor;
   limitingDetail: string;
+  /** A cruise height above launch that clears the ground and still arrives, when one is needed. */
+  clearingHeightM: number | null;
   headwindMps: number;
   crosswindMps: number;
   climbTimeS: number;
   cruiseTimeS: number;
+  /** Null when no ground heights were supplied. */
+  terrain: TerrainCheck | null;
+}
+
+/** Ground height above sea level, or null while it is not known. */
+export type GroundProbe = (point: LatLon) => number | null;
+
+export interface TerrainCheck {
+  /** False when some ground heights along the way are missing. */
+  complete: boolean;
+  ground: Array<{ distanceM: number; groundM: number }>;
+  maxGroundM: number;
+  /** First distance at which the ground is higher than the path, or null. */
+  hitAtM: number | null;
+  /** Smallest gap between path and ground while cruising, or null if it never cruises. */
+  minClearanceM: number | null;
+}
+
+export type PathPhase = "climb" | "cruise" | "descent";
+
+export interface PathSample {
+  lat: number;
+  lon: number;
+  /** Height above sea level, metres. */
+  altM: number;
+  phase: PathPhase;
+  distanceM: number;
+  /** Seconds since take-off. */
+  timeS: number;
 }

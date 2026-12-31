@@ -74,3 +74,49 @@ export function crabHeadingDeg(
   const crab = Math.asin(crosswindMps / airspeedMps) / DEG;
   return (trackDeg + crab + 360) % 360;
 }
+
+export interface WindLevel {
+  /** Height above ground, metres. */
+  heightM: number;
+  speedMps: number;
+  fromDeg: number;
+}
+
+/** Power-law exponent for open country in neutral air. */
+const SHEAR_EXPONENT = 1 / 7;
+
+/**
+ * Wind at a height above ground from forecast levels.
+ *
+ * Between two levels the wind vector is interpolated, which handles direction
+ * across north. Above the top level only a 10 m reading is scaled up with the
+ * 1/7 power law, to at most 200 m; a higher top level is used as it stands.
+ */
+export function windAtHeight(levels: WindLevel[], heightM: number): Wind & { basis: "levels" | "power-law" } {
+  const sorted = [...levels].sort((a, b) => a.heightM - b.heightM);
+  const top = sorted[sorted.length - 1];
+  if (!top) throw new Error("No wind levels.");
+  if (heightM <= sorted[0].heightM) {
+    return { speedMps: sorted[0].speedMps, fromDeg: sorted[0].fromDeg, basis: "levels" };
+  }
+  if (heightM >= top.heightM) {
+    const scale = top.heightM < 50 ? (Math.min(heightM, 200) / top.heightM) ** SHEAR_EXPONENT : 1;
+    return {
+      speedMps: top.speedMps * scale,
+      fromDeg: top.fromDeg,
+      basis: scale > 1 ? "power-law" : "levels",
+    };
+  }
+  const i = sorted.findIndex((level) => level.heightM > heightM);
+  const [low, high] = [sorted[i - 1], sorted[i]];
+  const t = (heightM - low.heightM) / (high.heightM - low.heightM);
+  const mix = (part: (rad: number) => number) =>
+    low.speedMps * part(low.fromDeg * DEG) * (1 - t) + high.speedMps * part(high.fromDeg * DEG) * t;
+  const east = mix(Math.sin);
+  const north = mix(Math.cos);
+  return {
+    speedMps: Math.hypot(east, north),
+    fromDeg: (Math.atan2(east, north) / DEG + 360) % 360,
+    basis: "levels",
+  };
+}
