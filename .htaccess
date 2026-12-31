@@ -1,0 +1,21 @@
+# Rules for this folder only. They replace the same headers set by the site around it.
+ErrorDocument 404 "Page not found"
+
+# The folder is a Git copy. Its bookkeeping is not part of the site.
+<IfModule mod_alias.c>
+RedirectMatch 404 "/\.git"
+</IfModule>
+
+<IfModule mod_headers.c>
+# What the app needs: maps, ground heights, wind and place search, and nothing else.
+Header always set Content-Security-Policy "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://s3.amazonaws.com/elevation-tiles-prod/ https://server.arcgisonline.com https://tile.openstreetmap.org; connect-src 'self' data: blob: https://s3.amazonaws.com/elevation-tiles-prod/ https://server.arcgisonline.com https://tile.openstreetmap.org https://api.open-meteo.com https://geocoding-api.open-meteo.com; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests"
+# "Use my location" needs this. The browser still asks the visitor first.
+Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), browsing-topics=()"
+Header always set X-Robots-Tag "noindex"
+</IfModule>
+
+<IfModule mod_mime.c>
+AddType application/wasm .wasm
+AddType model/gltf-binary .glb
+AddType image/webp .webp
+</IfModule>

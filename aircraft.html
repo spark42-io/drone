@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+
+    <meta charset="UTF-8" />
+    <meta name="robots" content="noindex" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The aircraft · Wing Range</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <script type="module" crossorigin src="./assets/aircraft-COqgGA_p.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/compare-D8n_wwAv.js">
+    <link rel="modulepreload" crossorigin href="./assets/common-BhElyB77.js">
+    <link rel="stylesheet" crossorigin href="./assets/common-CWZPGtmh.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="home" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5 31 21l-3 1-9-3-3 4-3-4-9 3-3-1z" /></svg>Wing Range</a>
+      <nav aria-label="Pages">
+        <a href="./">Planner</a>
+        <a href="./how-it-works.html">How it works</a>
+        <a href="./aircraft.html" aria-current="page">The aircraft</a>
+      </nav>
+    </header>
+    <main>
+      <h1>The aircraft and what shapes their range</h1>
+      <p class="lead">
+        Range is decided by a handful of characteristics: how much air the aircraft has to push aside,
+        how heavy it is, how much energy it carries, and how much of that energy reaches the propeller.
+      </p>
+      <p>
+        This page shows the numbers behind each aircraft, what each one does, and where it came from.
+        Many are estimates, and they are marked that way.
+      </p>
+      <section class="inputs" aria-label="Aircraft">
+        <div class="picks" id="aircraft" role="group" aria-label="Aircraft"></div>
+      </section>
+      <div class="result" id="result" aria-live="polite"></div>
+      <p id="character"></p>
+
+      <h2 id="matters">What matters most</h2>
+      <p id="matters-intro"></p>
+      <div class="legend"><span><i class="more"></i>Range goes up</span><span><i class="less"></i>Range goes down</span></div>
+      <div id="tornado"></div>
+
+      <h2 id="speed">Flying slower usually goes further</h2>
+      <p id="speed-intro"></p>
+      <figure><svg id="speed-chart" role="img"></svg><figcaption>There-and-back range at each airspeed, in still air. In the shaded part the wing has stalled. Point at the chart to read it.</figcaption></figure>
+
+      <h2 id="weight">What weight does</h2>
+      <p id="weight-intro"></p>
+      <div class="scroll"><table class="numbers">
+        <thead><tr><th>Payload</th><th>Total weight</th><th>Stall speed</th><th>Power to cruise</th><th>There and back</th></tr></thead>
+        <tbody id="weight-rows"></tbody>
+      </table></div>
+
+      <h2 id="all">Every characteristic</h2>
+      <p>
+        <b class="tag maker">Maker</b> is a figure listed for the real aircraft.
+        <b class="tag estimate">Estimate</b> is a reasonable value chosen for this app, not a measurement.
+        <b class="tag worked">Worked out</b> follows from the others.
+        You can change most of these under All settings in the planner.
+      </p>
+      <div class="scroll"><table class="specs">
+        <thead id="spec-head"></thead>
+        <tbody id="spec-rows"></tbody>
+      </table></div>
+
+      <h2 id="trust">How far to trust the drag figure</h2>
+      <p id="trust-intro"></p>
+      <div class="scroll"><table class="numbers">
+        <thead><tr><th>Shape drag</th><th>What it stands for</th><th>There and back</th><th>One way</th></tr></thead>
+        <tbody id="trust-rows"></tbody>
+      </table></div>
+      <p>
+        If you fly one of these, the best check is your own flight log. Note the average power at a steady speed
+        in calm air, then adjust the drag until the planner gives the same power.
+      </p>
+
+      <h2 id="sources">Sources</h2>
+      <ul class="sources">
+        <li><a href="https://www.manualslib.com/manual/1036892/Skywalker-X-8.html">Skywalker X-8 installation manual</a>: 0.88 kg airframe, 3.2 kg take-off weight.</li>
+        <li><a href="https://www.unmannedtechshop.co.uk/products/yf-1008a-skywalker-x8-pnp-2120mm-epo-fpv-wing">X8 retail listing</a>: 2120 mm span, 80 dm² wing, cruise 65 to 70 km/h.</li>
+        <li><a href="https://elib.dlr.de/212985/">Løw-Hansen and others, 2025</a>, and <a href="https://elib.dlr.de/205751/">2024</a>: an instrumented X8 of 3.364 kg, tested at 18 m/s. They use 2.10 m span and 0.75 m² wing area.</li>
+        <li><a href="https://ntnuopen.ntnu.no/ntnu-xmlui/handle/11250/2592296">Gryte and others, 2018</a>: wind tunnel model of the X8.</li>
+      </ul>
+      <p class="next"><a href="./how-it-works.html">How the simulation works, step by step</a></p>
+    </main>
+  </body>
+</html>
