@@ -13,30 +13,96 @@
           <span class="mark" aria-hidden="true"></span>
           <div>
             <strong>Wing Range</strong>
-            <span>Fixed-wing range and reachability</span>
+            <span>How far can this drone fly?</span>
           </div>
         </div>
-        <div class="mode-switch" role="tablist" aria-label="Interaction mode">
-          <button type="button" id="mode-range" class="active" role="tab" aria-selected="true">Range envelope</button>
-          <button type="button" id="mode-point" role="tab" aria-selected="false">Point to point</button>
+        <div class="mode-switch" role="tablist" aria-label="What to check">
+          <button type="button" id="mode-range" class="active" role="tab" aria-selected="true">How far</button>
+          <button type="button" id="mode-point" role="tab" aria-selected="false">Can it get there</button>
         </div>
         <div class="top-actions">
+          <button type="button" id="fly-toggle" class="ghost">Fly the path</button>
           <button type="button" id="basemap-toggle" class="ghost">Satellite</button>
           <button type="button" id="theme-toggle" class="ghost">Light</button>
-          <button type="button" id="about-toggle" class="ghost">About the model</button>
         </div>
       </header>
 
-      <section class="metrics" id="metrics" aria-live="polite"></section>
+      <section class="answer" id="answer" aria-live="polite"></section>
 
       <main class="workspace">
         <section class="map-wrap">
-          <div id="map" role="application" aria-label="Launch and destination map"></div>
+          <div id="map" role="application" aria-label="3D flight map"></div>
           <div class="map-legend" id="legend"></div>
-          <p class="map-hint" id="map-hint">Click the map to place the launch point.</p>
+          <p class="map-hint" id="map-hint">Click the globe to place the launch point.</p>
+          <aside class="profile" aria-label="Altitude along the flight">
+            <strong>Climb and sink</strong>
+            <svg id="profile-chart" viewBox="0 0 320 92" role="img"></svg>
+            <p id="profile-note">Heights on the globe are drawn taller than life so the climb is visible.</p>
+          </aside>
         </section>
-        <aside class="panel" id="controls"></aside>
+        <aside class="panel">
+          <h2>Drone</h2>
+          <div class="choice-grid" id="drone-choices"></div>
+
+          <h2>Payload</h2>
+          <label class="field">
+            <span>Extra weight <em id="payload-readout">0.35 kg</em></span>
+            <input id="payload" type="range" min="0" max="2.5" step="0.05" value="0.35" />
+          </label>
+
+          <h2>Wind</h2>
+          <div class="row-actions" id="wind-choices">
+            <button type="button" class="chip" data-wind-speed="0">Calm</button>
+            <button type="button" class="chip active" data-wind-speed="4">Light</button>
+            <button type="button" class="chip" data-wind-speed="8">Breezy</button>
+            <button type="button" class="chip" data-wind-speed="12">Windy</button>
+          </div>
+          <label class="field">
+            <span>Wind from <em id="wind-from-readout">west</em></span>
+            <input id="wind-from" type="range" min="0" max="359" step="1" value="280" />
+          </label>
+          <button type="button" class="chip" id="live-wind">Use current wind</button>
+          <p class="note" id="wind-status">A steady wind is enough to see the range change.</p>
+
+          <div class="menu-stack">
+            <button type="button" class="menu-button" data-open="aircraft-dialog">Aircraft details</button>
+            <button type="button" class="menu-button" data-open="flight-dialog">Flight details</button>
+            <button type="button" class="menu-button" data-open="weather-dialog">Weather and height</button>
+            <button type="button" class="menu-button" id="about-toggle">About the model</button>
+          </div>
+          <div id="warnings"></div>
+        </aside>
       </main>
+
+      <dialog id="aircraft-dialog">
+        <form method="dialog">
+          <header>
+            <h2>Aircraft details</h2>
+            <button type="submit" class="ghost">Done</button>
+          </header>
+          <div class="dialog-body" id="aircraft-fields"></div>
+        </form>
+      </dialog>
+
+      <dialog id="flight-dialog">
+        <form method="dialog">
+          <header>
+            <h2>Flight details</h2>
+            <button type="submit" class="ghost">Done</button>
+          </header>
+          <div class="dialog-body" id="flight-fields"></div>
+        </form>
+      </dialog>
+
+      <dialog id="weather-dialog">
+        <form method="dialog">
+          <header>
+            <h2>Weather and height</h2>
+            <button type="submit" class="ghost">Done</button>
+          </header>
+          <div class="dialog-body" id="weather-fields"></div>
+        </form>
+      </dialog>
 
       <dialog id="about-dialog">
         <form method="dialog">
@@ -46,26 +112,21 @@
           </header>
           <div class="about-body">
             <p>
-              Cruise performance uses the parabolic drag polar, not a constant-efficiency
-              game model. Level-flight power is parasite drag plus induced drag, divided
-              through the propeller and, for electric aircraft, the motor and ESC.
+              Cruise power comes from parasite drag plus induced drag. Electric aircraft
+              divide that power by propeller and motor efficiency. Fuel aircraft burn fuel
+              from BSFC while the weight falls.
             </p>
             <ul>
               <li><code>CL = 2W / (ρ V² S)</code></li>
-              <li><code>CD = CD0 + CL² / (π e AR)</code>, <code>AR = b² / S</code></li>
-              <li><code>P_aero = D V</code>, with <code>D = ½ ρ V² S CD</code></li>
-              <li>Electric: <code>P_elec = P_aero / (η_prop η_motor) + P_hotel</code></li>
-              <li>Fuel: mass flow from BSFC, integrated as weight falls. Shaft power available follows Gagg–Ferrar, <code>(σ − 0.117) / 0.883</code>.</li>
-              <li>Air density from altitude plus optional temperature and pressure: <code>ρ = p / (R T)</code>.</li>
-              <li>Ground speed on a track: <code>Vg = V_tail + sqrt(Va² − V_cross²)</code>.</li>
-              <li>One-way range is ground speed times cruise time after the climb. The dashed ring is the out-and-back radius, <code>T / (1/Vg_out + 1/Vg_back)</code>.</li>
+              <li><code>CD = CD0 + CL² / (π e AR)</code></li>
+              <li><code>P_aero = D V</code></li>
+              <li>Ground speed: <code>Vg = V_tail + sqrt(Va² − V_cross²)</code></li>
             </ul>
             <p>
-              Still air gives a circle. A steady wind stretches the one-way envelope downwind
-              and shortens it upwind. Reserve is withheld before range is drawn. Climb costs
-              extra shaft power; descent gets no gravity credit. This is a planning estimate
-              for calm, steady conditions. Gusts, turns, icing, and battery sag under high
-              current are outside the model.
+              The 3D path climbs at the profile climb rate, cruises, then sinks to the
+              arrival height. Globe heights are exaggerated. The chart shows real metres.
+              Reserve is held back before range is counted. This is a steady-wind planning
+              estimate, not a gust or terrain-following simulation.
             </p>
           </div>
         </form>

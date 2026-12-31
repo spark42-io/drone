@@ -5,3 +5,4 @@ export * from "./wind.ts";
 export * from "./geo.ts";
 export * from "./profiles.ts";
 export * from "./mission.ts";
+export * from "./path.ts";

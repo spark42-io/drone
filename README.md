@@ -2,7 +2,9 @@
 
 Single-page planner for fixed-wing drone range and reachability. The map shows a one-way envelope and an out-and-back radius; point-to-point mode checks whether a destination is inside the reserve-limited reach.
 
-The client is Vite and TypeScript, the same front-end toolchain as the ORBITAL web package. Calculations run in the browser. Leaflet draws the map. Physics lives in `src/physics` and does not import UI or map code.
+The client is Vite and TypeScript, the same front-end toolchain as the ORBITAL web package. The globe is Cesium, as in that client. Calculations run in the browser. Physics lives in `src/physics` and does not import UI or map code.
+
+The first screen is intentionally small: pick a drone, set payload and wind, and read how far it can fly. Aircraft numbers, cruise settings, and atmosphere overrides sit in the Aircraft details, Flight details, and Weather and height menus.
 
 ## Run
 
@@ -20,11 +22,11 @@ npm run build
 
 ## Using it
 
-1. **Range envelope.** Click the map to place a launch point. The filled shape is maximum one-way ground range after the reserve. The dashed amber ring is the radius that still leaves enough energy or fuel to fly home. The pale dashed circle is the still-air range.
-2. **Point to point.** Place a launch and a destination. The path is green when the leg fits inside the reserve, red when it does not. The metrics row then shows flight time, ground speed, recommended or selected airspeed, energy or fuel on arrival, and the limiting factor.
-3. Change payload, stored energy, airspeed, wind, or altitude. The envelope and the feasibility result update immediately.
+1. **How far.** Click the globe to place a launch point. The colored shape is one-way ground range after the reserve. A sample path climbs, flies out and back, and sinks again. **Fly the path** moves the drone along that profile.
+2. **Can it get there.** Click the globe to place a destination. The 3D line climbs to cruise height, cruises, and sinks to the destination. Green means the leg fits inside the reserve. Red means it falls short.
+3. Change payload or wind on the main panel. Open a details menu for battery, drag, speed, reserve, or air density. The answer updates immediately.
 
-Street and satellite basemaps are toggles. **Current wind** asks Open-Meteo for the 10 m wind at the launch point. If that request fails, the preset vectors and the manual wind fields still work.
+The altitude chart shows real metres. Globe heights are drawn taller than life so a 100 m climb is visible. Street and satellite imagery are toggles. **Use current wind** asks Open-Meteo for the 10 m wind at the launch point. If that request fails, the wind buttons still work.
 
 ## Model
 

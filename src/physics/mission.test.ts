@@ -9,6 +9,7 @@ import {
   evaluatePointToPoint,
   grossMassKg,
 } from "./mission.ts";
+import { buildPointPath, buildRangePath } from "./path.ts";
 import { groundSpeedMps, windComponents } from "./wind.ts";
 import type { FlightConfig } from "./types.ts";
 
@@ -124,5 +125,32 @@ describe("point to point", () => {
     assert.equal(no.feasible, false);
     assert.ok(no.shortfallM > 0);
     assert.equal(no.limitingFactor, "energy");
+  });
+});
+
+describe("flight path", () => {
+  it("climbs, cruises, and sinks on a point-to-point leg", () => {
+    const config = baseConfig();
+    const path = buildPointPath(
+      config,
+      { lat: 32.7, lon: -117.16 },
+      { lat: 32.9, lon: -117.0 },
+      19,
+    );
+    assert.equal(path[0].phase, "climb");
+    assert.ok(path.some((sample) => sample.phase === "cruise"));
+    assert.equal(path[path.length - 1].phase, "descent");
+    assert.ok(path[0].altM < config.cruiseAltM);
+    assert.equal(path[path.length - 1].altM, config.destAltM);
+    const cruise = path.filter((sample) => sample.phase === "cruise");
+    assert.ok(cruise.every((sample) => Math.abs(sample.altM - config.cruiseAltM) < 0.01));
+  });
+
+  it("returns to launch height on the range sample path", () => {
+    const config = baseConfig();
+    const path = buildRangePath(config, { lat: 32.7, lon: -117.16 }, 19, 12000);
+    assert.ok(path[0].altM < config.cruiseAltM);
+    assert.ok(Math.max(...path.map((sample) => sample.altM)) >= config.cruiseAltM - 0.01);
+    assert.ok(Math.abs(path[path.length - 1].altM - config.launchAltM) < 0.01);
   });
 });
