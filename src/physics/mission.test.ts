@@ -13,7 +13,7 @@ import {
 import { destinationPoint } from "./geo.ts";
 import { buildPointPath, buildRangePath, sampleAlong, usedByTime } from "./path.ts";
 import { firstGroundAbove } from "./terrain.ts";
-import { groundSpeedMps, trackGroundSpeed, windAtHeight, windComponents } from "./wind.ts";
+import { crabHeadingDeg, groundSpeedMps, trackGroundSpeed, windAtHeight, windComponents } from "./wind.ts";
 import type { FlightConfig, LatLon } from "./types.ts";
 
 const LAUNCH: LatLon = { lat: 32.7157, lon: -117.1912 };
@@ -73,6 +73,30 @@ describe("wind triangle", () => {
     assert.ok(vgTail !== null && vgHead !== null);
     if (vgTail === null || vgHead === null) return;
     assert.ok(vgTail > vgHead);
+  });
+});
+
+describe("nose direction", () => {
+  const DEG = Math.PI / 180;
+  it("points into the wind, so the aircraft stays on its track", () => {
+    for (const trackDeg of [0, 75, 160, 250, 330]) {
+      for (const fromDeg of [0, 45, 90, 200, 270, 315]) {
+        const wind = { speedMps: 6, fromDeg };
+        const nose = crabHeadingDeg(19, wind, trackDeg);
+        assert.ok(nose !== null);
+        // Air velocity plus wind velocity has to lie along the track, at the ground speed used for range.
+        const east = 19 * Math.sin(nose * DEG) - 6 * Math.sin(fromDeg * DEG);
+        const north = 19 * Math.cos(nose * DEG) - 6 * Math.cos(fromDeg * DEG);
+        const vg = trackGroundSpeed(19, wind, trackDeg).groundSpeedMps ?? 0;
+        assert.ok(Math.abs(east - vg * Math.sin(trackDeg * DEG)) < 1e-9, `${trackDeg} from ${fromDeg}`);
+        assert.ok(Math.abs(north - vg * Math.cos(trackDeg * DEG)) < 1e-9, `${trackDeg} from ${fromDeg}`);
+      }
+    }
+  });
+
+  it("turns left for wind from the left, and right for wind from the right", () => {
+    assert.ok((crabHeadingDeg(19, { speedMps: 6, fromDeg: 270 }, 0) ?? 0) > 300);
+    assert.ok((crabHeadingDeg(19, { speedMps: 6, fromDeg: 90 }, 0) ?? 360) < 60);
   });
 });
 

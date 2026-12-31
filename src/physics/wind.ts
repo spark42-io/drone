@@ -71,8 +71,9 @@ export function crabHeadingDeg(
 ): number | null {
   const { crosswindMps } = windComponents(wind, trackDeg);
   if (Math.abs(crosswindMps) >= airspeedMps) return null;
+  // Positive crosswind pushes to the right, so the nose goes to the left of the track.
   const crab = Math.asin(crosswindMps / airspeedMps) / DEG;
-  return (trackDeg + crab + 360) % 360;
+  return (trackDeg - crab + 360) % 360;
 }
 
 export interface WindLevel {
