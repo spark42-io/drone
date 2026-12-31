@@ -26,7 +26,7 @@ npm run build
 2. **Can it get there.** Click the globe to place a destination. The 3D line climbs to cruise height, cruises, and sinks to the destination. Green means the leg fits inside the reserve. Red means it falls short.
 3. Change payload or wind on the main panel. Open a details menu for battery, drag, speed, reserve, or air density. The answer updates immediately.
 
-The altitude chart shows real metres. Globe heights are drawn taller than life so a 100 m climb is visible. Street and satellite imagery are toggles. **Use current wind** asks Open-Meteo for the 10 m wind at the launch point. If that request fails, the wind buttons still work.
+The altitude chart shows real metres. Globe heights are drawn taller than life so a 100 m climb is visible. Street and satellite imagery are toggles. **Use current wind** asks Open-Meteo for the wind at cruise height, up to 180 m. Where only the 10 m wind is forecast, it is scaled up with the 1/7 power law. If that request fails, the wind buttons still work.
 
 ## Model
 
@@ -38,7 +38,7 @@ Level flight uses the parabolic polar:
 
 Electric aircraft convert that power through propeller efficiency and motor/ESC efficiency, then add a hotel load. Usable battery energy is pack watt-hours times a usable fraction, with an optional cold derate below 15 °C. Pack mass is watt-hours divided by the profile specific energy (Li-ion defaults near 210–220 Wh/kg).
 
-Fuel aircraft burn at `BSFC × shaft power`. Endurance is integrated in steps so weight, and therefore induced drag, falls as fuel burns. Continuous shaft power available is the sea-level rating times the Gagg–Ferrar factor `(σ − 0.117) / 0.883`.
+Fuel aircraft burn at `BSFC × shaft power`. Shaft power also carries the avionics load through a generator at 60% efficiency. Endurance uses the exact solution for an aircraft whose weight, and therefore induced drag, falls as fuel burns. Continuous shaft power available is the sea-level rating times the Gagg–Ferrar factor `(σ − 0.117) / 0.883`.
 
 Density comes from cruise altitude. Standard atmosphere is the default; temperature and pressure can be overridden, and `ρ = p / (R T)`.
 
@@ -46,9 +46,13 @@ A steady wind is resolved into tailwind and crosswind on each heading:
 
 `Vg = V_tail + sqrt(Va² − V_cross²)`
 
-If the crosswind exceeds airspeed, that track cannot be held. One-way range is ground speed times cruise time after the climb. The out-and-back radius is `T / (1/Vg_out + 1/Vg_back)`.
+If the crosswind exceeds airspeed, that track cannot be held. One-way range is ground speed times flight time, climb and descent included. The out-and-back radius is `T / (1/Vg_out + 1/Vg_back)`; it is shortest along the wind, so that is the direction drawn. Automatic speed maximises that radius, or the one-way distance on the route when a destination is set.
 
-Climb uses the selected climb rate and adds the potential-power term `W × ROC / η_prop`. Descent uses 55% of cruise power and no gravity credit.
+The range shape, the out-and-back flight, and the point-to-point answer all come from one solver, `src/physics/plan.ts`.
+
+Climb uses the profile climb rate, or less if the spare shaft power at cruise height cannot sustain it, and adds the potential-power term `W × ROC / η_prop`. Descent uses 55% of cruise power and no gravity credit. Cruise below stall speed is refused.
+
+Cruise height is set above the launch point. Launch and destination heights come from the ground until you type your own. A route is refused when the ground rises above the path, with a cruise height that clears it by 30 m if one exists. In range mode the shape shows energy only, and a note says how many directions have ground above cruise height.
 
 This is a steady planning model. It does not simulate gusts, turns, icing, or voltage sag.
 
@@ -68,7 +72,8 @@ Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are 
 
 ## Limits
 
-- Wind is steady and uniform. There is no vertical wind and no terrain masking.
+- Wind is steady and uniform. There is no vertical wind.
+- Ground heights are sampled about every 100 m on a route and more coarsely for the range shape. They do not include buildings, trees, or masts.
 - The path is the great-circle track, not a routed corridor.
 - Envelope wedges assume the aircraft can hold each heading at the selected cruise airspeed.
-- Map tiles come from OpenStreetMap and Esri and need network access. The performance math does not.
+- Map tiles come from OpenStreetMap and Esri, and ground heights from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles) (Mapzen, with USGS, NOAA and other sources). They need network access. The performance math does not, but without ground heights it cannot check for hills, and the app says so.

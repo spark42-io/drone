@@ -34,6 +34,8 @@ export interface SceneModel {
   envelope: EnvelopeSample[];
   stillAirRangeM: number;
   path: PathSample[];
+  launchAltM: number;
+  cruiseAboveLaunchM: number;
   pathOk: boolean;
   windFromDeg: number;
   windSpeedMps: number;
@@ -47,8 +49,9 @@ export interface GlobeScene {
   destroy: () => void;
 }
 
-function drawnHeight(altM: number): number {
-  return Math.max(altM, 0) * HEIGHT_EXAGGERATION;
+/** The globe is drawn flat, so heights are measured from the launch point. */
+function drawnHeight(aboveLaunchM: number): number {
+  return Math.max(aboveLaunchM, 0) * HEIGHT_EXAGGERATION;
 }
 
 function colorForRange(rangeM: number, minM: number, maxM: number): Color {
@@ -182,7 +185,7 @@ export function createGlobe(
       viewer.entities.add({
         polyline: {
           positions: rimClosed.map((point) =>
-            Cartesian3.fromDegrees(point.lon, point.lat, drawnHeight(120)),
+            Cartesian3.fromDegrees(point.lon, point.lat, drawnHeight(model.cruiseAboveLaunchM)),
           ),
           width: 3,
           material: Color.fromCssColorString("#3ec6b0"),
@@ -206,14 +209,14 @@ export function createGlobe(
 
     if (model.path.length > 1) {
       const positions = model.path.map((sample) =>
-        Cartesian3.fromDegrees(sample.lon, sample.lat, drawnHeight(sample.altM)),
+        Cartesian3.fromDegrees(sample.lon, sample.lat, drawnHeight(sample.altM - model.launchAltM)),
       );
       const pathColor = Color.fromCssColorString(model.pathOk ? "#7dce82" : "#ef6b5a");
       viewer.entities.add({
         wall: {
           positions,
           minimumHeights: model.path.map(() => 0),
-          maximumHeights: model.path.map((sample) => drawnHeight(sample.altM)),
+          maximumHeights: model.path.map((sample) => drawnHeight(sample.altM - model.launchAltM)),
           material: pathColor.withAlpha(0.62),
         },
       });
@@ -230,7 +233,7 @@ export function createGlobe(
           polyline: {
             positions: [
               Cartesian3.fromDegrees(sample.lon, sample.lat, 0),
-              Cartesian3.fromDegrees(sample.lon, sample.lat, drawnHeight(sample.altM)),
+              Cartesian3.fromDegrees(sample.lon, sample.lat, drawnHeight(sample.altM - model.launchAltM)),
             ],
             width: 1.5,
             material: Color.fromCssColorString("#f0b429"),
@@ -262,7 +265,7 @@ export function createGlobe(
         position: Cartesian3.fromDegrees(
           model.drone.lon,
           model.drone.lat,
-          drawnHeight(model.drone.altM),
+          drawnHeight(model.drone.altM - model.launchAltM),
         ),
         point: {
           pixelSize: 16,

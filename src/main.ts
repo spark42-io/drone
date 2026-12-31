@@ -1,5 +1,7 @@
 import "./style.css";
 import { createGlobe, type GlobeScene } from "./scene.ts";
+import { createTerrain, zoomForSpan } from "./terrain.ts";
+import { loadWind } from "./weather.ts";
 import {
   PROFILES,
   buildEnvelope,
@@ -7,10 +9,17 @@ import {
   buildRangePath,
   cloneProfile,
   evaluatePerformance,
+  bearingDeg,
+  checkTerrain,
   evaluatePointToPoint,
+  firstGroundAbove,
+  haversineM,
+  isaPressurePa,
+  isaTemperatureK,
   profileById,
   sampleAlong,
   type FlightConfig,
+  type TerrainCheck,
   type LatLon,
   type PathSample,
 } from "./physics/index.ts";
@@ -27,9 +36,12 @@ const state = {
   dest: { ...dest0 } as LatLon | null,
   profileId: "x8-electric",
   profile: cloneProfile(profileById("x8-electric")),
-  launchAltM: 30,
-  cruiseAltM: 120,
-  destAltM: 40,
+  launchAltM: 5,
+  destAltM: 130,
+  /** Ground height fills these in until the user types a value. */
+  launchAltAuto: true,
+  destAltAuto: true,
+  cruiseAboveLaunchM: 120,
   temperatureC: null as number | null,
   pressureHpa: null as number | null,
   useIsa: true,
@@ -60,7 +72,7 @@ function configFromState(): FlightConfig {
   return {
     profile: state.profile,
     launchAltM: state.launchAltM,
-    cruiseAltM: state.cruiseAltM,
+    cruiseAltM: cruiseAltM(),
     destAltM: state.destAltM,
     temperatureC: state.useIsa ? null : state.temperatureC,
     pressureHpa: state.useIsa ? null : state.pressureHpa,
@@ -68,8 +80,28 @@ function configFromState(): FlightConfig {
     reserveFraction: state.reservePct / 100,
     tempDerate: state.tempDerate,
     autoSpeed: state.autoSpeed,
+    speedGoal:
+      state.mode === "point" && state.dest
+        ? { kind: "track", trackDeg: bearingDeg(state.launch, state.dest) }
+        : { kind: "return" },
     cruiseSpeedMps: state.cruiseSpeedMps,
   };
+}
+
+/** Cruise height above sea level. The user sets it above the launch point. */
+function cruiseAltM(): number {
+  return state.launchAltM + state.cruiseAboveLaunchM;
+}
+
+const terrain = createTerrain(() => draw());
+
+function useGroundHeights(): void {
+  const probe = terrain.probe(12);
+  const launchM = probe(state.launch);
+  if (state.launchAltAuto && launchM !== null) state.launchAltM = Math.round(launchM);
+  if (state.mode !== "point" || !state.dest) return;
+  const destM = probe(state.dest);
+  if (state.destAltAuto && destM !== null) state.destAltM = Math.round(destM);
 }
 
 function fmtKm(metres: number): string {
@@ -91,29 +123,45 @@ function windName(deg: number): string {
   return names[Math.round(deg / 45) % 8];
 }
 
-function currentPath(airspeed: number, returnRangeM: number): PathSample[] {
+function currentPath(snapshot: ReturnType<typeof evaluatePerformance>): PathSample[] {
   const config = configFromState();
   if (state.mode === "point" && state.dest) {
-    return buildPointPath(config, state.launch, state.dest, airspeed);
+    return buildPointPath(config, state.launch, state.dest, snapshot);
   }
-  return buildRangePath(config, state.launch, airspeed, Math.max(returnRangeM, 4000));
+  return buildRangePath(config, state.launch, snapshot);
 }
 
 let globe: GlobeScene | null = null;
 let flyTimer = 0;
 
 function draw(): void {
+  useGroundHeights();
   const config = configFromState();
   const snapshot = evaluatePerformance(config);
   const envelope = buildEnvelope(config, snapshot, 72);
+  const legM = state.dest ? haversineM(state.launch, state.dest) : 0;
   const point =
     state.mode === "point" && state.dest
-      ? evaluatePointToPoint(config, state.launch, state.dest, snapshot)
+      ? evaluatePointToPoint(
+          config,
+          state.launch,
+          state.dest,
+          snapshot,
+          terrain.probe(zoomForSpan(legM, state.launch.lat, 8)),
+        )
       : null;
-  const path = currentPath(snapshot.cruise.speedMps, envelope.maxReturnM);
+  const path = currentPath(snapshot);
+  // One coarse set of tiles covers the whole range shape.
+  const wideProbe = terrain.probe(zoomForSpan(envelope.maxOneWayM * 2, state.launch.lat, 3));
+  const check = point?.terrain ?? checkTerrain(path, wideProbe);
+  const highGround = envelope.samples.map((sample) =>
+    state.mode === "range" && sample.reachable
+      ? firstGroundAbove(state.launch, sample.headingDeg, sample.oneWayRangeM, config.cruiseAltM, wideProbe)
+      : null,
+  );
   const pathLength = path[path.length - 1]?.distanceM ?? 0;
   if (state.flyDistanceM > pathLength) state.flyDistanceM = 0;
-  const drone = state.flying ? sampleAlong(path, state.flyDistanceM) : path[0] ?? null;
+  const drone = path.length === 0 ? null : state.flying ? sampleAlong(path, state.flyDistanceM) : path[0];
 
   globe?.setModel({
     mode: state.mode,
@@ -122,7 +170,9 @@ function draw(): void {
     envelope: envelope.samples,
     stillAirRangeM: envelope.stillAirRangeM,
     path,
-    pathOk: point ? point.feasible : !snapshot.blocked,
+    pathOk: point ? point.feasible : !snapshot.blocked && check.hitAtM === null,
+    launchAltM: state.launchAltM,
+    cruiseAboveLaunchM: state.cruiseAboveLaunchM,
     windFromDeg: state.windFrom,
     windSpeedMps: state.windSpeed,
     satellite: state.satellite,
@@ -130,13 +180,31 @@ function draw(): void {
   });
 
   renderAnswer(snapshot, envelope, point);
-  renderChart(path);
+  renderChart(path, check.ground);
   renderLegend();
-  paintWarnings(snapshot, point);
+  paintWarnings(snapshot, point, [terrainNote(check, highGround, path.length > 0)]);
   hintEl.textContent =
     state.mode === "range"
       ? "Click the globe to move the launch. The raised ring is cruise height."
       : "Click the globe to place the destination. The line climbs, cruises, then sinks.";
+}
+
+function terrainNote(
+  check: TerrainCheck,
+  highGround: Array<number | null | undefined>,
+  hasPath: boolean,
+): string {
+  if (state.mode === "range") {
+    const hits = highGround.filter((hit) => typeof hit === "number");
+    if (hits.length > 0) {
+      return `The ground is higher than cruise height in ${Math.round((hits.length / highGround.length) * 100)}% of directions, the nearest ${fmtKm(Math.min(...hits))} out. The range shape shows energy only.`;
+    }
+  }
+  const missing = (hasPath && !check.complete) || highGround.includes(undefined);
+  if (!missing) return "";
+  return terrain.failing()
+    ? "Ground heights could not be loaded, so this answer does not check for hills."
+    : "Loading ground heights…";
 }
 
 function renderAnswer(
@@ -150,7 +218,11 @@ function renderAnswer(
       ? `${Math.max(0, point.energyRemainingWh).toFixed(0)} Wh left`
       : `${Math.max(0, point.fuelRemainingKg).toFixed(2)} kg left`;
     answerEl.innerHTML = cards([
-      [point.feasible ? "Yes, it can get there" : "No, it cannot get there", point.feasible ? fmtTime(point.flightTimeS) : fmtKm(point.shortfallM), point.feasible ? "flight time" : "short"],
+      point.feasible
+        ? ["Yes, it can get there", fmtTime(point.flightTimeS), "flight time"]
+        : point.terrain?.hitAtM && point.limitingFactor === "terrain"
+          ? ["No, there is ground in the way", fmtKm(point.terrain.hitAtM), "from launch"]
+          : ["No, it cannot get there", fmtKm(point.shortfallM), "short"],
       ["Distance", fmtKm(point.distanceM), `${point.bearingDeg.toFixed(0)}° track`],
       ["On arrival", point.feasible ? left : "Reserve not kept", point.feasible ? "including the reserve still held" : point.limitingFactor],
     ]);
@@ -169,30 +241,28 @@ function cards(items: Array<[string, string, string]>): string {
     .join("");
 }
 
-function renderChart(path: PathSample[]): void {
+function renderChart(path: PathSample[], ground: TerrainCheck["ground"]): void {
   if (path.length < 2) {
     chartEl.innerHTML = "";
     return;
   }
   const maxD = Math.max(path[path.length - 1].distanceM, 1);
-  const maxA = Math.max(...path.map((sample) => sample.altM), 1);
-  const points = path
-    .map((sample) => {
-      const x = 8 + (sample.distanceM / maxD) * 304;
-      const y = 78 - (sample.altM / maxA) * 62;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
+  const heights = [...path.map((sample) => sample.altM), ...ground.map((item) => item.groundM)];
+  const top = Math.max(...heights, 1);
+  const base = Math.min(...heights);
+  const at = (distanceM: number, altM: number) =>
+    `${(8 + (distanceM / maxD) * 304).toFixed(1)},${(78 - ((altM - base) / Math.max(top - base, 1)) * 58).toFixed(1)}`;
+  const points = path.map((sample) => at(sample.distanceM, sample.altM)).join(" ");
+  const land = ground.map((item) => at(item.distanceM, item.groundM)).join(" ");
   const drone = state.flying ? sampleAlong(path, state.flyDistanceM) : null;
-  const marker = drone
-    ? `<circle cx="${(8 + (drone.distanceM / maxD) * 304).toFixed(1)}" cy="${(78 - (drone.altM / maxA) * 62).toFixed(1)}" r="4" fill="#f0b429" />`
-    : "";
+  const [cx, cy] = drone ? at(drone.distanceM, drone.altM).split(",") : [];
   chartEl.innerHTML = `
+    ${ground.length > 1 ? `<polygon points="${at(ground[0].distanceM, base)} ${land} ${at(ground[ground.length - 1].distanceM, base)}" fill="#6f8a63" />` : ""}
     <polyline points="${points}" fill="none" stroke="#3ec6b0" stroke-width="2.5" />
-    ${marker}
+    ${drone ? `<circle cx="${cx}" cy="${cy}" r="4" fill="#f0b429" />` : ""}
     <text x="8" y="90" fill="currentColor" font-size="10">${path[0].altM.toFixed(0)} m</text>
-    <text x="250" y="90" fill="currentColor" font-size="10">${path[path.length - 1].altM.toFixed(0)} m</text>
-    <text x="8" y="12" fill="currentColor" font-size="10">${maxA.toFixed(0)} m cruise</text>
+    <text x="312" y="90" text-anchor="end" fill="currentColor" font-size="10">${path[path.length - 1].altM.toFixed(0)} m</text>
+    <text x="8" y="12" fill="currentColor" font-size="10">Cruise ${cruiseAltM().toFixed(0)} m above sea level</text>
   `;
 }
 
@@ -204,21 +274,25 @@ function renderLegend(): void {
          <div><i class="swatch" style="background:#8ec8ff"></i>Wind direction</div>`
       : `<div><i class="swatch" style="background:#3ec6b0"></i>One-way reach</div>
          <div><i class="swatch" style="background:#d7e2e6"></i>Still-air circle</div>
-         <div><i class="swatch" style="background:#7dce82"></i>Sample climb and return</div>`;
+         <div><i class="swatch" style="background:#7dce82"></i>Out-and-back flight</div>
+         <div><i class="swatch" style="background:#ef6b5a"></i>Out-and-back, ground in the way</div>`;
 }
 
 function paintWarnings(
   snapshot: ReturnType<typeof evaluatePerformance>,
   point: ReturnType<typeof evaluatePointToPoint> | null,
+  notes: string[],
 ): void {
-  const lines = snapshot.warnings.map((warning) => `<p class="warn">${warning.message}</p>`);
-  if (snapshot.blocked && snapshot.blockReason) lines.push(`<p class="warn">${snapshot.blockReason}</p>`);
-  if (point && !point.feasible) lines.push(`<p class="warn">${point.limitingDetail}</p>`);
-  warningsEl.innerHTML = lines.join("");
+  const lines = [
+    ...snapshot.warnings.map((warning) => warning.message),
+    ...(point && !point.feasible ? [point.limitingDetail] : []),
+    ...notes,
+  ].filter(Boolean);
+  warningsEl.innerHTML = [...new Set(lines)].map((line) => `<p class="warn">${line}</p>`).join("");
 }
 
 function field(id: string, label: string, unit: string, value: number, min: number, max: number, step: number): string {
-  return `<label class="field"><span>${label}<em>${unit}</em></span><span class="pair"><input type="range" data-sync="${id}" min="${min}" max="${max}" step="${step}" value="${value}" /><input id="${id}" type="number" min="${min}" max="${max}" step="${step}" value="${value}" /></span></label>`;
+  return `<label class="field"><span>${label}<em>${unit}</em></span><span class="pair"><input type="range" data-sync="${id}" min="${min}" max="${max}" step="${step}" value="${value}" /><input id="${id}" type="number" min="${min}" max="${max}" step="any" value="${value}" /></span></label>`;
 }
 
 function renderSimple(): void {
@@ -253,7 +327,25 @@ function syncSimpleInputs(): void {
   required("#wind-from-readout").textContent = windName(state.windFrom);
 }
 
+/** Air at cruise height: the standard values unless the user has set their own. */
+function cruiseAir(): { temperatureC: number; pressureHpa: number } {
+  if (!state.useIsa && state.temperatureC !== null && state.pressureHpa !== null) {
+    return { temperatureC: state.temperatureC, pressureHpa: state.pressureHpa };
+  }
+  return {
+    temperatureC: Number((isaTemperatureK(cruiseAltM()) - 273.15).toFixed(1)),
+    pressureHpa: Math.round(isaPressurePa(cruiseAltM()) / 100),
+  };
+}
+
+function setCustomAir(change: Partial<ReturnType<typeof cruiseAir>>): void {
+  Object.assign(state, cruiseAir(), change, { useIsa: false });
+  const box = document.querySelector<HTMLInputElement>("#isa");
+  if (box) box.checked = false;
+}
+
 function renderAdvanced(): void {
+  const air = cruiseAir();
   const p = state.profile;
   const electric = p.propulsion === "electric";
   required("#aircraft-fields").innerHTML = `
@@ -269,17 +361,17 @@ function renderAdvanced(): void {
   `;
   required("#flight-fields").innerHTML = `
     ${field("speed", "Cruise speed", "m/s", state.cruiseSpeedMps, 8, p.maxSpeedMps, 0.1)}
-    <label class="check"><input id="auto-speed" type="checkbox" ${state.autoSpeed ? "checked" : ""}/> Pick the speed that flies farthest</label>
+    <label class="check"><input id="auto-speed" type="checkbox" ${state.autoSpeed ? "checked" : ""}/> Pick the best speed for this wind</label>
     ${field("reserve", "Keep in reserve", "%", state.reservePct, 0, 50, 1)}
-    ${field("cruise-alt", "Cruise height", "m", state.cruiseAltM, 20, 4000, 10)}
+    ${field("cruise-alt", "Cruise height above launch", "m", state.cruiseAboveLaunchM, 20, 4000, 10)}
   `;
   required("#weather-fields").innerHTML = `
-    ${field("wind", "Wind speed", "m/s", state.windSpeed, 0, 22, 0.1)}
-    ${field("launch-alt", "Launch height", "m", state.launchAltM, 0, 3500, 10)}
-    ${field("dest-alt", "Destination height", "m", state.destAltM, 0, 3500, 10)}
+    ${field("wind", "Wind speed at cruise height", "m/s", state.windSpeed, 0, 22, 0.1)}
+    ${field("launch-alt", "Launch height above sea level", "m", state.launchAltM, 0, 6000, 1)}
+    ${field("dest-alt", "Destination height above sea level", "m", state.destAltM, 0, 6000, 1)}
     <label class="check"><input id="isa" type="checkbox" ${state.useIsa ? "checked" : ""}/> Use standard air</label>
-    ${field("temp", "Temperature", "°C", state.temperatureC ?? 15, -20, 45, 0.5)}
-    ${field("pressure", "Pressure", "hPa", state.pressureHpa ?? 1013, 700, 1050, 1)}
+    ${field("temp", "Temperature at cruise height", "°C", air.temperatureC, -50, 45, 0.1)}
+    ${field("pressure", "Pressure at cruise height", "hPa", air.pressureHpa, 300, 1050, 1)}
   `;
   bindAdvanced();
 }
@@ -303,17 +395,17 @@ function applyField(id: string, value: number): void {
   if (id === "epower") profile.enginePowerW = value;
   if (id === "wind") state.windSpeed = value;
   if (id === "wind-from") state.windFrom = value;
-  if (id === "launch-alt") state.launchAltM = value;
-  if (id === "cruise-alt") state.cruiseAltM = value;
-  if (id === "dest-alt") state.destAltM = value;
-  if (id === "temp") {
-    state.temperatureC = value;
-    state.useIsa = false;
+  if (id === "launch-alt") {
+    state.launchAltM = value;
+    state.launchAltAuto = false;
   }
-  if (id === "pressure") {
-    state.pressureHpa = value;
-    state.useIsa = false;
+  if (id === "cruise-alt") state.cruiseAboveLaunchM = value;
+  if (id === "dest-alt") {
+    state.destAltM = value;
+    state.destAltAuto = false;
   }
+  if (id === "temp") setCustomAir({ temperatureC: value });
+  if (id === "pressure") setCustomAir({ pressureHpa: value });
 }
 
 function bindAdvanced(): void {
@@ -330,6 +422,8 @@ function bindAdvanced(): void {
   });
   document.querySelectorAll<HTMLInputElement>("dialog input[type=number]").forEach((input) => {
     input.addEventListener("input", () => {
+      // Half-typed and out-of-range numbers wait until they make sense.
+      if (input.value === "" || !input.checkValidity()) return;
       applyField(input.id, Number(input.value));
       const slider = document.querySelector<HTMLInputElement>(`input[data-sync="${input.id}"]`);
       if (slider) slider.value = input.value;
@@ -346,7 +440,9 @@ function bindAdvanced(): void {
     draw();
   });
   document.querySelector("#isa")?.addEventListener("change", (event) => {
-    state.useIsa = (event.target as HTMLInputElement).checked;
+    if ((event.target as HTMLInputElement).checked) state.useIsa = true;
+    else setCustomAir({});
+    renderAdvanced();
     draw();
   });
 }
@@ -364,8 +460,7 @@ function startFlight(): void {
   window.clearInterval(flyTimer);
   flyTimer = window.setInterval(() => {
     const snapshot = evaluatePerformance(configFromState());
-    const envelope = buildEnvelope(configFromState(), snapshot, 24);
-    const path = currentPath(snapshot.cruise.speedMps, envelope.maxReturnM);
+    const path = currentPath(snapshot);
     const length = path[path.length - 1]?.distanceM ?? 0;
     state.flyDistanceM += Math.max(length / 80, 80);
     if (state.flyDistanceM >= length) state.flyDistanceM = 0;
@@ -411,20 +506,15 @@ document.querySelector("#live-wind")?.addEventListener("click", () => {
 async function loadLiveWind(): Promise<void> {
   const status = required("#wind-status");
   status.textContent = "Looking up the current wind…";
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.launch.lat}&longitude=${state.launch.lon}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=ms`;
   try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Weather lookup failed.");
-    const data = (await response.json()) as { current?: { wind_speed_10m?: number; wind_direction_10m?: number } };
-    if (data.current?.wind_speed_10m === undefined || data.current.wind_direction_10m === undefined) {
-      throw new Error("Weather lookup failed.");
-    }
-    state.windSpeed = data.current.wind_speed_10m;
-    state.windFrom = data.current.wind_direction_10m;
+    const wind = await loadWind(state.launch, state.cruiseAboveLaunchM);
+    state.windSpeed = Math.round(wind.speedMps * 10) / 10;
+    state.windFrom = Math.round(wind.fromDeg) % 360;
     syncSimpleInputs();
     renderSimple();
     draw();
-    status.textContent = `Now using ${state.windSpeed.toFixed(1)} m/s from the ${windName(state.windFrom)}.`;
+    const basis = wind.basis === "levels" ? "" : " Estimated from the wind near the ground.";
+    status.textContent = `Now using ${state.windSpeed.toFixed(1)} m/s from the ${windName(state.windFrom)} at cruise height.${basis}`;
   } catch (error) {
     status.textContent = error instanceof Error ? `${error.message} The buttons still work.` : "Weather lookup failed.";
   }
@@ -479,8 +569,13 @@ document.querySelector("#about-toggle")?.addEventListener("click", () => {
 });
 
 globe = createGlobe(mapEl, (point) => {
-  if (state.mode === "range") state.launch = point;
-  else state.dest = point;
+  if (state.mode === "range") {
+    state.launch = point;
+    state.launchAltAuto = true;
+  } else {
+    state.dest = point;
+    state.destAltAuto = true;
+  }
   draw();
 });
 

@@ -50,7 +50,7 @@
             <input id="payload" type="range" min="0" max="2.5" step="0.05" value="0.35" />
           </label>
 
-          <h2>Wind</h2>
+          <h2>Wind at cruise height</h2>
           <div class="row-actions" id="wind-choices">
             <button type="button" class="chip" data-wind-speed="0">Calm</button>
             <button type="button" class="chip active" data-wind-speed="4">Light</button>
@@ -126,7 +126,8 @@
               The 3D path climbs at the profile climb rate, cruises, then sinks to the
               arrival height. Globe heights are exaggerated. The chart shows real metres.
               Reserve is held back before range is counted. This is a steady-wind planning
-              estimate, not a gust or terrain-following simulation.
+              estimate. It checks the route against the ground but does not steer around hills
+              or simulate gusts.
             </p>
           </div>
         </form>
