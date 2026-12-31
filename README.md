@@ -108,4 +108,4 @@ The map straightens to a view from above as you zoom out, and tilts again as you
 
 ### Publishing changes
 
-Every change to `main` is tested and built by `.github/workflows/publish.yml`, which saves the result as a commit on the `site` branch. The website folder is a Git copy of that branch: pull it again in Hostinger's Git section to publish. Never edit files in the website folder by hand, as the next pull discards the changes.
+Every change to `main` is tested and built by `.github/workflows/publish.yml`, which saves the result as a commit on the `site` branch. The website folder is a Git copy of that branch, and a webhook tells Hostinger to pull it, so the change goes live by itself. `build.txt` in the folder names the commit that is live. If a change does not arrive, deploy the repository by hand in Hostinger's Git section. Never edit files in the website folder by hand, as the next pull discards the changes.

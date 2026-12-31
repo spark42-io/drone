@@ -39,6 +39,7 @@ jobs:
           cd ../site
           git rm -rqf --ignore-unmatch .
           cp -a "$GITHUB_WORKSPACE/dist/." .
+          echo "${GITHUB_SHA}" > build.txt
           test -f index.html && test -f .htaccess && test -f cesium/Cesium.js
           git add -A -f
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
