@@ -90,6 +90,16 @@ Edit `src/physics/profiles.ts` and append a `DroneProfile`. Required fields are 
 - Envelope wedges assume the aircraft can hold each heading at the selected cruise airspeed.
 - Map tiles come from OpenStreetMap and Esri, and ground heights from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles) (Mapzen, with USGS, NOAA and other sources). They need network access. The performance math does not, but without ground heights it cannot check for hills, and the app says so.
 
+## Moving around the map
+
+| | Mouse or trackpad | Touch | Keyboard, with the map selected |
+|---|---|---|---|
+| Move | Drag | Drag | Arrow keys |
+| Zoom | Scroll or pinch | Pinch | + and - |
+| Turn and tilt | Shift + drag, or right-button drag | Twist to turn | Shift + arrow keys |
+
+The map straightens to a view from above as you zoom out, and tilts again as you zoom in. The buttons on the right zoom, switch between 2D and 3D, turn north up, and show the whole plan. In the Follow view, dragging circles the aircraft.
+
 ## Putting it on a website
 
 `npm run build` writes the whole app to `dist`. It uses relative addresses, so it works from any folder: copy everything in `dist`, including the hidden `.htaccess`, into a folder such as `public_html/dronerange`.

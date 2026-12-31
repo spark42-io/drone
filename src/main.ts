@@ -1177,6 +1177,26 @@ onClick("[data-camera]", (button) => {
   if (button.dataset.camera === view.camera && view.camera === "overview") globe?.frame();
   setCamera(button.dataset.camera as CameraMode);
 });
+onClick("#zoom-in", () => globe?.zoomBy(1 / 1.8));
+onClick("#zoom-out", () => globe?.zoomBy(1.8));
+onClick("#flat", () => globe?.toggleFlat());
+onClick("#north", () => globe?.faceNorth());
+onClick("#fit", () => {
+  if (view.camera === "overview") globe?.frame();
+  else setCamera("overview");
+});
+const flatButton = required("#flat");
+const compass = required("#north svg");
+let shownFlat: boolean | null = null;
+/** Keep the compass and the 2D/3D button in step with the map. */
+function showView(headingDeg: number, flat: boolean): void {
+  compass.style.transform = `rotate(${(-headingDeg).toFixed(1)}deg)`;
+  if (flat === shownFlat) return;
+  shownFlat = flat;
+  flatButton.textContent = flat ? "3D" : "2D";
+  flatButton.title = flat ? "Tilt the map to see the hills" : "Look straight down, north up";
+  flatButton.setAttribute("aria-label", flatButton.title);
+}
 onClick("[data-pick]", (button) => {
   const name = button.dataset.pick as PinName;
   if (picking === name) stopPicking();
@@ -1287,14 +1307,18 @@ globe = createScene(required("#map"), terrain, {
   calm,
   onPick: clickMap,
   onHover: hoverSpot,
+  onMove: closeSpot,
+  onView: showView,
   onDrag: (name, point) => {
     closeSpot();
     movePin(name, point);
   },
   insets: () => {
-    if (innerWidth <= 860) return { left: 0, bottom: 0 };
     const map = required("#map").getBoundingClientRect();
+    const right = map.right - required(".steer").getBoundingClientRect().left;
+    if (innerWidth <= 860) return { left: 0, right, bottom: 0 };
     return {
+      right,
       left: (compareEl.hidden ? required(".panel") : compareEl).getBoundingClientRect().right,
       bottom: map.bottom - required(".flight").getBoundingClientRect().top,
     };

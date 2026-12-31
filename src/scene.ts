@@ -14,8 +14,8 @@ import {
   Color,
   CustomDataSource,
   DirectionalLight,
+  DistanceDisplayCondition,
   EllipsoidTerrainProvider,
-  HeadingPitchRange,
   HeadingPitchRoll,
   HeightReference,
   ImageryLayer,
@@ -40,6 +40,7 @@ import {
 import "cesium/Build/Cesium/Widgets/widgets.css";
 import type { EnvelopeSample, LatLon, PathSample } from "./physics/index.ts";
 import { bearingDeg, destinationPoint, haversineM, sampleAlong } from "./physics/index.ts";
+import { createNavigation, type Followed } from "./navigation.ts";
 import { heightOverlay, reliefImagery, reliefTerrain, type Theme } from "./relief.ts";
 import type { Terrain } from "./terrain.ts";
 
@@ -88,6 +89,10 @@ export interface FlightScene {
   setLayer: (layer: Layer, theme: Theme) => void;
   /** Look at the whole plan. Skips the camera move when `instant` is set. */
   frame: (instant?: boolean) => void;
+  zoomBy: (factor: number) => void;
+  /** Switch between looking straight down and leaning. */
+  toggleFlat: () => void;
+  faceNorth: () => void;
 }
 
 const INK = "#12203a";
@@ -146,8 +151,12 @@ export function createScene(
     /** The spot under a resting mouse, or null when it leaves or the view moves. */
     onHover: (point: LatLon | null, at: { x: number; y: number }) => void;
     onDrag: (name: PinName, point: LatLon, done: boolean) => void;
+    /** The user moved the map. */
+    onMove: () => void;
+    /** Which way is up on screen, and whether the view is from straight above. */
+    onView: (headingDeg: number, flat: boolean) => void;
     /** Screen space covered by panels, in pixels. */
-    insets: () => { left: number; bottom: number };
+    insets: () => { left: number; right: number; bottom: number };
   },
 ): FlightScene {
   const viewer = new Viewer(container, {
@@ -174,8 +183,6 @@ export function createScene(
   scene.verticalExaggeration = HEIGHT_SCALE;
   scene.globe.depthTestAgainstTerrain = true;
   scene.globe.showGroundAtmosphere = false;
-  scene.screenSpaceCameraController.minimumZoomDistance = 250;
-  scene.screenSpaceCameraController.maximumZoomDistance = 3_000_000;
   const overlay = heightOverlay(HEIGHT_SCALE);
   scene.globe.material = overlay;
 
@@ -274,8 +281,11 @@ export function createScene(
     pins.entities.suspendEvents();
     pins.entities.removeAll();
     if (next.mode === "range") {
+      // Zoomed out, the shapes shrink and the labels would pile up, so they go once the closest is 45 pixels in.
+      const closest = Math.min(...next.labels.map((label) => label.rangeM).filter((rangeM) => rangeM > 1));
+      const untilM = closest / (45 * metresPerPixel(1));
       for (const { headingDeg, rangeM, text } of next.labels) {
-        if (rangeM > 1) marker(destinationPoint(next.launch, headingDeg, rangeM), text, isNight() ? "#2b62b4" : "#1b4f9c");
+        if (rangeM > 1) marker(destinationPoint(next.launch, headingDeg, rangeM), text, isNight() ? "#2b62b4" : "#1b4f9c", undefined, untilM);
       }
     }
     if (next.stopLabel) marker(sampleAlong(next.path, next.flyableM), next.stopLabel, STOP);
@@ -357,7 +367,7 @@ export function createScene(
     return [sampleAlong(path, fromM), ...inside, sampleAlong(path, Math.min(toM, end))];
   }
 
-  function marker(at: LatLon, text: string, color: string, name?: PinName): void {
+  function marker(at: LatLon, text: string, color: string, name?: PinName, untilM?: number): void {
     pins.entities.add({
       id: name,
       position: Cartesian3.fromDegrees(at.lon, at.lat),
@@ -367,6 +377,7 @@ export function createScene(
         verticalOrigin: VerticalOrigin.BOTTOM,
         heightReference: HeightReference.CLAMP_TO_GROUND,
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: untilM === undefined ? undefined : new DistanceDisplayCondition(0, untilM),
       },
     });
   }
@@ -408,7 +419,7 @@ export function createScene(
     pose = next;
   }
 
-  function placeAircraft(seconds: number): Matrix4 | null {
+  function placeAircraft(seconds: number): Followed | null {
     if (!pose) {
       if (aircraft) aircraft.show = false;
       stalkLine.show = false;
@@ -433,7 +444,7 @@ export function createScene(
     }
     stalkLine.show = height - ground > 20;
     stalkLine.positions = [position, Cartesian3.fromDegrees(pose.lon, pose.lat, ground)];
-    return Transforms.headingPitchRollToFixedFrame(position, HeadingPitchRoll.fromDegrees(shownHeading - 90, 0, 0));
+    return { lat: pose.lat, lon: pose.lon, heightM: height, headingDeg: shownHeading };
   }
 
   // ---- Wind ----------------------------------------------------------------
@@ -524,58 +535,19 @@ export function createScene(
 
   function frame(instant = false): void {
     if (!plan) return;
-    camera.lookAtTransform(Matrix4.IDENTITY);
     const { centre, spanM } = planCentre(plan);
-    const { left, bottom } = options.insets();
-    const freeWidth = Math.max(container.clientWidth - left, 200);
+    const { left, right, bottom } = options.insets();
+    const freeWidth = Math.max(container.clientWidth - left - right, 200);
     const freeHeight = Math.max(container.clientHeight - bottom, 160);
-    const pitch = plan.mode === "point" ? -30 : -42;
+    const route = plan.mode === "point" ? plan.dest : null;
+    // From above, north is up. Otherwise look across a route from the side, so its climb and the hills show.
+    const flat = navigation.isFlat();
+    const tiltDeg = flat ? 0 : route ? 60 : 48;
+    const headingDeg = flat ? 0 : route ? headingBetween(plan.launch, route) - 62 : 20;
     const wide = (2.35 * spanM) / freeWidth;
-    const tall = (2.35 * spanM * Math.sin(CesiumMath.toRadians(-pitch))) / freeHeight;
-    const rangeM = (Math.max(wide, tall) / metresPerPixel(1)) * (plan.mode === "point" ? 0.82 : 1.05);
-    // Look across a route from the side, so its climb and the hills show.
-    const along = plan.path.length > 1 ? plan.path : null;
-    const side =
-      plan.mode === "point" && plan.dest && along
-        ? headingBetween(plan.launch, plan.dest) - 62
-        : 20;
-    const mpp = metresPerPixel(rangeM);
-    const shifted = destinationPoint(
-      destinationPoint(centre, side - 90, (left / 2) * mpp),
-      side + 180,
-      ((bottom / 2) * mpp) / Math.sin(CesiumMath.toRadians(-pitch)),
-    );
-    const target = Cartesian3.fromDegrees(shifted.lon, shifted.lat, 0);
-    const heading = CesiumMath.toRadians(side);
-    const pitchRad = CesiumMath.toRadians(pitch);
-    const frameAt = Transforms.eastNorthUpToFixedFrame(target);
-    const offset = new Cartesian3(
-      -Math.sin(heading) * Math.cos(pitchRad) * rangeM,
-      -Math.cos(heading) * Math.cos(pitchRad) * rangeM,
-      -Math.sin(pitchRad) * rangeM,
-    );
-    const destination = Matrix4.multiplyByPoint(frameAt, offset, new Cartesian3());
-    if (instant || options.calm) {
-      camera.lookAt(target, new HeadingPitchRange(heading, pitchRad, rangeM));
-      camera.lookAtTransform(Matrix4.IDENTITY);
-      return;
-    }
-    camera.flyTo({
-      destination,
-      orientation: {
-        direction: Cartesian3.normalize(Cartesian3.subtract(target, destination, new Cartesian3()), new Cartesian3()),
-        up: Matrix4.multiplyByPointAsVector(
-          frameAt,
-          new Cartesian3(
-            Math.sin(heading) * -Math.sin(pitchRad),
-            Math.cos(heading) * -Math.sin(pitchRad),
-            Math.cos(pitchRad),
-          ),
-          new Cartesian3(),
-        ),
-      },
-      duration: 1.4,
-    });
+    const tall = (2.35 * spanM * Math.cos(CesiumMath.toRadians(tiltDeg))) / freeHeight;
+    const rangeM = (Math.max(wide, tall) / metresPerPixel(1)) * (route && !flat ? 0.82 : 1.05);
+    navigation.goTo({ ...centre, rangeM, headingDeg, tiltDeg }, rangeM, instant);
   }
 
   function headingBetween(a: LatLon, b: LatLon): number {
@@ -583,34 +555,17 @@ export function createScene(
     return CesiumMath.toDegrees(Math.atan2(dLon, b.lat - a.lat));
   }
 
-  let chasing = false;
+  let shown: Followed | null = null;
 
   function setCamera(next: CameraMode): void {
     if (next === mode) return;
     mode = next;
-    chasing = false;
     seedStreaks();
     if (next === "overview") frame();
-  }
-
-  /** Keep the camera with the aircraft, but let the user orbit and zoom around it. */
-  function chase(frameAt: Matrix4): void {
-    let offset: Cartesian3;
-    if (chasing) {
-      offset = Cartesian3.clone(camera.position);
-    } else {
-      camera.cancelFlight();
-      const behind = new HeadingPitchRange(0, 0, 1500);
-      offset = new Cartesian3(-behind.range * 0.86, behind.range * 0.34, behind.range * 0.31);
-      chasing = true;
+    else if (shown) {
+      const tiltDeg = navigation.isFlat() ? 0 : 71;
+      navigation.goTo({ lat: shown.lat, lon: shown.lon, rangeM: 1460, headingDeg: 21, tiltDeg }, 9000, false, shown);
     }
-    // Slide the point being watched so the aircraft sits in the uncovered part.
-    const { left, bottom } = options.insets();
-    const mpp = metresPerPixel(Cartesian3.magnitude(offset));
-    const origin = Matrix4.getTranslation(frameAt, new Cartesian3());
-    Cartesian3.add(origin, Cartesian3.multiplyByScalar(camera.rightWC, (-left / 2) * mpp, new Cartesian3()), origin);
-    Cartesian3.add(origin, Cartesian3.multiplyByScalar(camera.upWC, (-bottom / 2) * mpp, new Cartesian3()), origin);
-    camera.lookAtTransform(Matrix4.setTranslation(frameAt, origin, new Matrix4()), offset);
   }
 
   let last = performance.now();
@@ -619,8 +574,8 @@ export function createScene(
     const now = performance.now();
     const seconds = Math.min(0.1, (now - last) / 1000);
     last = now;
-    const frameAt = placeAircraft(seconds);
-    if (mode === "follow" && frameAt) chase(frameAt);
+    shown = placeAircraft(seconds);
+    navigation.update(seconds, mode === "follow" ? shown : null);
     moveStreaks(options.calm ? 0 : seconds);
     const eyeM = camera.positionCartographic?.height ?? 1e6;
     overlay.uniforms.contourAlpha = 0.34 * Math.max(0, Math.min(1, (16_000 - eyeM) / 9_000));
@@ -680,7 +635,6 @@ export function createScene(
     options.onHover(null, event.position);
     const at = dragging === "launch" ? plan?.launch : plan?.dest;
     if (!dragging || !at) return;
-    scene.screenSpaceCameraController.enableInputs = false;
     // The label is held well above the spot it marks, so keep that gap while dragging.
     const groundM = scene.globe.getHeight(Cartographic.fromDegrees(at.lon, at.lat)) ?? 0;
     const tip = SceneTransforms.worldToWindowCoordinates(scene, Cartesian3.fromDegrees(at.lon, at.lat, groundM));
@@ -704,7 +658,6 @@ export function createScene(
     if (!dragging) return;
     const name = dragging;
     dragging = null;
-    scene.screenSpaceCameraController.enableInputs = true;
     const point = held(event.position);
     if (point) options.onDrag(name, point, true);
   }, ScreenSpaceEventType.LEFT_UP);
@@ -714,5 +667,26 @@ export function createScene(
     if (point) options.onPick(point, event.position);
   }, ScreenSpaceEventType.LEFT_CLICK);
 
-  return { setPlan, setAircraft, setPose, setCamera, setLayer, setPicking, setSpot, frame };
+  // Made after the pin handler, so it can tell that a press landed on a pin.
+  const navigation = createNavigation(scene, {
+    calm: options.calm,
+    insets: options.insets,
+    busy: () => dragging !== null,
+    onMove: options.onMove,
+    onView: options.onView,
+  });
+
+  return {
+    setPlan,
+    setAircraft,
+    setPose,
+    setCamera,
+    setLayer,
+    setPicking,
+    setSpot,
+    frame,
+    zoomBy: navigation.zoomBy,
+    toggleFlat: navigation.toggleFlat,
+    faceNorth: navigation.faceNorth,
+  };
 }

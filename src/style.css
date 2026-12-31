@@ -22,7 +22,7 @@ button { cursor: pointer; }
 #map .cesium-widget-credits a { color: inherit; }
 #map .cesium-credit-logoContainer img { height: 14px; }
 
-.panel, .flight, .layers, .settings {
+.panel, .flight, .layers, .settings, .steer {
   position: absolute;
   background: var(--panel);
   border-radius: 14px;
@@ -243,6 +243,13 @@ input[type="range"]::-moz-range-thumb {
 
 .layers { top: var(--gap); right: var(--gap); padding: 4px; }
 .layers button[aria-pressed="true"] { background: var(--ink); color: var(--panel); box-shadow: none; }
+.steer { top: calc(var(--gap) + 54px); right: var(--gap); display: grid; padding: 4px; }
+.steer button { display: grid; place-items: center; width: 38px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 700; }
+.steer button:hover { background: var(--well); }
+.steer svg { width: 20px; height: 20px; fill: currentColor; }
+.steer .needle { fill: var(--route); }
+#map canvas:focus { outline: none; }
+#map canvas:focus-visible { outline: 3px solid var(--reach); outline-offset: -3px; }
 
 /* The flight */
 .flight {
@@ -395,7 +402,9 @@ input[type="number"]:invalid { border-color: var(--high); }
   .settings { order: 3; border-top: 1px solid var(--line); }
   .settings.compare { order: 1; }
   .layers { top: 10px; right: 10px; }
-  .picker { top: 62px; left: 10px; right: 10px; justify-content: space-between; }
+  .steer { top: 62px; right: 10px; }
+  .steer button { width: 42px; height: 40px; }
+  .picker { top: 62px; left: 10px; right: 70px; justify-content: space-between; }
   .stop input { height: 44px; font-size: 16px; }
   .stop .icon { width: 42px; height: 42px; }
   .places { top: 48px; }

@@ -118,6 +118,22 @@
         <button type="button" data-layer="street">Streets</button>
       </div>
 
+      <div class="steer" role="group" aria-label="Move the map">
+        <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" /></svg>
+        </button>
+        <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
+        </button>
+        <button type="button" id="flat"></button>
+        <button type="button" id="north" aria-label="Turn north up" title="Turn north up. Shift + drag the map to turn and tilt it.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="needle" d="M12 1 18 12H6z" /><path d="M12 23 6 12h12z" opacity="0.35" /></svg>
+        </button>
+        <button type="button" id="fit" aria-label="Show the whole plan" title="Show the whole plan">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
+        </button>
+      </div>
+
       <section class="flight" aria-label="Flight">
         <div class="flight-bar">
           <button type="button" class="play" id="play" aria-label="Pause the flight"></button>
