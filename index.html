@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wing Range · fixed-wing reachability</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mark" aria-hidden="true"></span>
+          <div>
+            <strong>Wing Range</strong>
+            <span>Fixed-wing range and reachability</span>
+          </div>
+        </div>
+        <div class="mode-switch" role="tablist" aria-label="Interaction mode">
+          <button type="button" id="mode-range" class="active" role="tab" aria-selected="true">Range envelope</button>
+          <button type="button" id="mode-point" role="tab" aria-selected="false">Point to point</button>
+        </div>
+        <div class="top-actions">
+          <button type="button" id="basemap-toggle" class="ghost">Satellite</button>
+          <button type="button" id="theme-toggle" class="ghost">Light</button>
+          <button type="button" id="about-toggle" class="ghost">About the model</button>
+        </div>
+      </header>
+
+      <section class="metrics" id="metrics" aria-live="polite"></section>
+
+      <main class="workspace">
+        <section class="map-wrap">
+          <div id="map" role="application" aria-label="Launch and destination map"></div>
+          <div class="map-legend" id="legend"></div>
+          <p class="map-hint" id="map-hint">Click the map to place the launch point.</p>
+        </section>
+        <aside class="panel" id="controls"></aside>
+      </main>
+
+      <dialog id="about-dialog">
+        <form method="dialog">
+          <header>
+            <h2>About the model</h2>
+            <button type="submit" class="ghost">Close</button>
+          </header>
+          <div class="about-body">
+            <p>
+              Cruise performance uses the parabolic drag polar, not a constant-efficiency
+              game model. Level-flight power is parasite drag plus induced drag, divided
+              through the propeller and, for electric aircraft, the motor and ESC.
+            </p>
+            <ul>
+              <li><code>CL = 2W / (ρ V² S)</code></li>
+              <li><code>CD = CD0 + CL² / (π e AR)</code>, <code>AR = b² / S</code></li>
+              <li><code>P_aero = D V</code>, with <code>D = ½ ρ V² S CD</code></li>
+              <li>Electric: <code>P_elec = P_aero / (η_prop η_motor) + P_hotel</code></li>
+              <li>Fuel: mass flow from BSFC, integrated as weight falls. Shaft power available follows Gagg–Ferrar, <code>(σ − 0.117) / 0.883</code>.</li>
+              <li>Air density from altitude plus optional temperature and pressure: <code>ρ = p / (R T)</code>.</li>
+              <li>Ground speed on a track: <code>Vg = V_tail + sqrt(Va² − V_cross²)</code>.</li>
+              <li>One-way range is ground speed times cruise time after the climb. The dashed ring is the out-and-back radius, <code>T / (1/Vg_out + 1/Vg_back)</code>.</li>
+            </ul>
+            <p>
+              Still air gives a circle. A steady wind stretches the one-way envelope downwind
+              and shortens it upwind. Reserve is withheld before range is drawn. Climb costs
+              extra shaft power; descent gets no gravity credit. This is a planning estimate
+              for calm, steady conditions. Gusts, turns, icing, and battery sag under high
+              current are outside the model.
+            </p>
+          </div>
+        </form>
+      </dialog>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
