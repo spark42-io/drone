@@ -1,0 +1,46 @@
+# Builds the app after every change to main and keeps the result on the "site" branch.
+# The website folder is a copy of that branch. Each build is one commit, so an older one can be put back.
+name: Build the site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Save the build on the site branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin site; then
+            git worktree add ../site FETCH_HEAD
+          else
+            git worktree add --detach ../site
+            git -C ../site checkout --orphan site
+          fi
+          cd ../site
+          git rm -rqf --ignore-unmatch .
+          cp -a "$GITHUB_WORKSPACE/dist/." .
+          test -f index.html && test -f .htaccess && test -f cesium/Cesium.js
+          git add -A -f
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git commit -qm "Build of ${GITHUB_SHA}"
+          git push origin HEAD:refs/heads/site

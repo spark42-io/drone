@@ -105,3 +105,7 @@ The map straightens to a view from above as you zoom out, and tilts again as you
 `npm run build` writes the whole app to `dist`. It uses relative addresses, so it works from any folder: copy everything in `dist`, including the hidden `.htaccess`, into a folder such as `public_html/dronerange`.
 
 `public/.htaccess` applies to that folder only. It allows the map, ground height, wind and place search services, lets "Use my location" ask the visitor, and asks search engines not to list the pages.
+
+### Publishing changes
+
+Every change to `main` is tested and built by `.github/workflows/publish.yml`, which saves the result as a commit on the `site` branch. The website folder is a Git copy of that branch: pull it again in Hostinger's Git section to publish. Never edit files in the website folder by hand, as the next pull discards the changes.
